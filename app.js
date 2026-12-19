@@ -1,0 +1,597 @@
+(function (root) {
+  'use strict';
+
+  const groups = { drinks: 'Drinks', nicotine: 'Nicotine' };
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+
+  function createInitialState() {
+    return {
+      version: 1,
+      lists: {
+        personal: { items: [], completions: {} },
+        workout: { items: [], completions: {} }
+      },
+      substance: defaultSubstance()
+    };
+  }
+
+  function cleanExtra(extra) {
+    const out = {};
+    ['section', 'tag', 'note'].forEach((k) => { const v = String((extra && extra[k]) || '').trim().slice(0, 40); if (v) out[k] = v; });
+    return out;
+  }
+
+  function addChecklistItem(state, listKey, label, id, extra) {
+    if (!['personal', 'workout'].includes(listKey)) throw new Error('Unknown checklist');
+    const text = String(label || '').trim();
+    if (!text) return state;
+    const next = copy(state);
+    next.lists[listKey].items.push({ id: id || `item-${Date.now()}`, label: text, ...cleanExtra(extra) });
+    return next;
+  }
+
+  function renameChecklistItem(state, listKey, itemId, label) {
+    if (!['personal', 'workout'].includes(listKey)) throw new Error('Unknown checklist');
+    const text = String(label || '').trim();
+    if (!text) return state;
+    const next = copy(state);
+    const item = next.lists[listKey].items.find((entry) => entry.id === itemId);
+    if (item) item.label = text;
+    return next;
+  }
+
+  function updateChecklistItem(state, listKey, itemId, label, extra) {
+    const text = String(label || '').trim();
+    if (!text) return state;
+    const next = copy(state);
+    const item = next.lists[listKey].items.find((entry) => entry.id === itemId);
+    if (!item) return state;
+    item.label = text;
+    delete item.section; delete item.tag; delete item.note;
+    Object.assign(item, cleanExtra(extra));
+    return next;
+  }
+
+  function toggleChecklistItem(state, listKey, date, itemId) {
+    if (!['personal', 'workout'].includes(listKey)) throw new Error('Unknown checklist');
+    const next = copy(state);
+    const done = next.lists[listKey].completions[date] || [];
+    next.lists[listKey].completions[date] = done.includes(itemId)
+      ? done.filter((id) => id !== itemId)
+      : [...done, itemId];
+    return next;
+  }
+
+  function defaultSubstance() {
+    return {
+      items: [
+        { id: 'shots', label: 'Shots', group: 'drinks' },
+        { id: 'superLights', label: 'Super Lights', group: 'drinks' },
+        { id: 'jackAndCoke', label: 'Jack & Coke', group: 'drinks' },
+        { id: 'cigarettes', label: 'Cigarettes', group: 'nicotine' },
+        { id: 'zyn', label: 'Zyn', group: 'nicotine' }
+      ],
+      counts: {}
+    };
+  }
+
+  function dayKey(date) {
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${date.getFullYear()}-${m}-${d}`;
+  }
+
+  // Moves old night logs onto the date each night started. The old records are kept as a backup.
+  function migrate(state) {
+    if (state.substance) return state;
+    const next = copy(state);
+    next.substance = defaultSubstance();
+    [...(next.nights || []), next.activeNight].filter(Boolean).forEach((night) => {
+      const date = dayKey(new Date(night.startedAt));
+      const day = next.substance.counts[date] || {};
+      Object.entries(night.counts).forEach(([id, n]) => { day[id] = (day[id] || 0) + n; });
+      next.substance.counts[date] = day;
+    });
+    return next;
+  }
+
+  const DOSES = {
+    caffeine: { label: 'Caffeine', options: [60, 100] },
+    weed: { label: 'Weed', options: [5, 10, 15] }
+  };
+
+  function addDose(state, date, kind, mg) {
+    if (!DOSES[kind] || !DOSES[kind].options.includes(mg)) return state;
+    const next = copy(state);
+    next.substance.doses = next.substance.doses || {};
+    const day = next.substance.doses[date] || {};
+    day[kind] = [...(day[kind] || []), mg];
+    next.substance.doses[date] = day;
+    return next;
+  }
+
+  function removeDose(state, date, kind, index) {
+    const next = copy(state);
+    const list = (((next.substance.doses || {})[date] || {})[kind]) || [];
+    if (index >= 0 && index < list.length) list.splice(index, 1);
+    return next;
+  }
+
+  function adjustCount(state, date, id, amount) {
+    const next = copy(state);
+    const day = next.substance.counts[date] || {};
+    day[id] = Math.max(0, (day[id] || 0) + amount);
+    next.substance.counts[date] = day;
+    return next;
+  }
+
+  const api = { createInitialState, addChecklistItem, renameChecklistItem, updateChecklistItem, toggleChecklistItem, migrate, adjustCount, addDose, removeDose, DOSES };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.DayMarkDomain = api;
+
+  if (typeof document === 'undefined') return;
+
+  const STORAGE_KEY = 'daymark-prototype-v1';
+  const $ = (selector) => document.querySelector(selector);
+  let state = loadState();
+  let selectedTab = 'personal';
+  let selectedDate = localDateKey(new Date());
+  let editMode = false;
+  let addMode = false;
+  let editingId = null;
+  const doseChoice = { caffeine: 60, weed: 5 };
+  let menuOpen = false;
+
+  function loadState() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) return createInitialState();
+      const parsed = JSON.parse(saved);
+      return parsed && parsed.version === 1 ? migrate(parsed) : createInitialState();
+    } catch (_) { return createInitialState(); }
+  }
+
+  function save() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+
+  function localDateKey(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function formatDate(dateKey, options = { weekday: 'long', month: 'long', day: 'numeric' }) {
+    return new Intl.DateTimeFormat(undefined, options).format(new Date(`${dateKey}T12:00:00`));
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function snapshot(next) {
+    const today = localDateKey(new Date());
+    Object.values(next.lists).forEach((list) => {
+      list.totals = list.totals || {};
+      Object.keys(list.completions).forEach((date) => { if (list.totals[date] === undefined) list.totals[date] = list.items.length; });
+      list.totals[today] = list.items.length;
+      list.items.forEach((item) => {
+        if (item.created) return;
+        const days = Object.keys(list.completions).filter((d) => list.completions[d].includes(item.id)).sort();
+        item.created = days.length ? days[0] : today;
+      });
+    });
+  }
+
+  function commit(next) { snapshot(next); state = next; save(); render(); }
+
+  function render() {
+    document.querySelectorAll('[data-tab]').forEach((button) => {
+      const active = button.dataset.tab === selectedTab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    renderTabActions();
+    if (selectedTab === 'data') DayMarkGraphs.render($('#screen'), state, { onChange: (prefs) => { const next = copy(state); next.dataPrefs = prefs; commit(next); } });
+    else if (selectedTab === 'substance') renderSubstance();
+    else renderPersonal();
+  }
+
+  // Top-right "⋯" menu. Its actions always apply to the list of the tab that is open.
+  function renderTabActions() {
+    const container = $('#tab-actions');
+    if (selectedTab === 'data') {
+      container.innerHTML = `
+        <button class="more-button" id="more-button" aria-label="Data options" aria-haspopup="menu" aria-expanded="${menuOpen}" aria-controls="tab-menu">⋯</button>
+        ${menuOpen ? `<div class="menu" id="tab-menu" role="menu" aria-label="Data options">
+          <div class="menu-heading" aria-hidden="true">DATA</div>
+          <button class="menu-item" role="menuitem" data-data-menu="customize"><span class="menu-glyph">✎</span>Customize Data</button>
+          <button class="menu-item" role="menuitem" data-data-menu="reset"><span class="menu-glyph">↺</span>Reset to default</button>
+        </div>` : ''}`;
+      $('#more-button').onclick = (event) => { event.stopPropagation(); menuOpen = !menuOpen; render(); if (menuOpen) container.querySelector('.menu-item')?.focus(); };
+      container.querySelectorAll('[data-data-menu]').forEach((button) => button.onclick = (event) => {
+        event.stopPropagation();
+        menuOpen = false;
+        if (button.dataset.dataMenu === 'customize') { DayMarkGraphs.setEditing(true); render(); }
+        else if (window.confirm('Reset the Data tab order and squares to default?')) { const next = copy(state); delete next.dataPrefs; commit(next); }
+        else render();
+      });
+      return;
+    }
+    const title = { personal: 'Personal', workout: 'Workout', substance: 'Substance' }[selectedTab];
+    container.innerHTML = `
+      <button class="more-button" id="more-button" aria-label="${title} list options" aria-haspopup="menu" aria-expanded="${menuOpen}" aria-controls="tab-menu">⋯</button>
+      ${menuOpen ? `<div class="menu" id="tab-menu" role="menu" aria-label="${title} list options">
+        <div class="menu-heading" aria-hidden="true">${title.toUpperCase()} LIST</div>
+        <button class="menu-item" role="menuitem" data-menu="add"><span class="menu-glyph">+</span>Add an item</button>
+        <button class="menu-item" role="menuitem" data-menu="edit"><span class="menu-glyph">✎</span>${editMode ? 'Done editing' : 'Edit list'}</button>
+      </div>` : ''}`;
+    $('#more-button').onclick = (event) => {
+      event.stopPropagation();
+      menuOpen = !menuOpen;
+      render();
+      if (menuOpen) container.querySelector('.menu-item')?.focus();
+    };
+    container.querySelectorAll('[data-menu]').forEach((button) => button.onclick = (event) => {
+      event.stopPropagation();
+      menuOpen = false;
+      if (button.dataset.menu === 'add') { addMode = true; editMode = false; render(); $('#new-item')?.focus(); }
+      else { editMode = !editMode; addMode = false; render(); }
+    });
+  }
+
+  function closeMenu(focusButton) {
+    if (!menuOpen) return;
+    menuOpen = false;
+    render();
+    if (focusButton) $('#more-button')?.focus();
+  }
+
+  function isFull(list, date) {
+    const total = list.totals && list.totals[date] !== undefined ? list.totals[date] : list.items.length;
+    return total > 0 && (list.completions[date] || []).length >= total;
+  }
+
+  function streaks(list) {
+    const step = (key, n) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() + n); return localDateKey(d); };
+    const today = localDateKey(new Date());
+    let day = isFull(list, today) ? today : step(today, -1);
+    let current = 0;
+    while (isFull(list, day) && current < 3650) { current += 1; day = step(day, -1); }
+    let best = 0, run = 0, prev = null;
+    Object.keys(list.completions).filter((date) => isFull(list, date)).sort().forEach((date) => {
+      run = prev && step(prev, 1) === date ? run + 1 : 1;
+      best = Math.max(best, run);
+      prev = date;
+    });
+    return { current, best: Math.max(best, current) };
+  }
+
+  function renderChecklist(key) {
+    const isToday = selectedDate === localDateKey(new Date());
+    const list = state.lists[key];
+    const done = list.completions[selectedDate] || [];
+    const completedCount = list.items.filter((item) => done.includes(item.id)).length;
+    const title = 'Personal';
+    $('#screen').innerHTML = `
+      <div class="screen-head">
+        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
+        <h1>${title}</h1>
+        <div class="date-nav">
+          <button class="icon-button" id="prev-day" aria-label="Previous day">‹</button>
+          <span>${escapeHtml(formatDate(selectedDate))}</span>
+          <button class="icon-button" id="next-day" aria-label="Next day" ${isToday ? 'disabled' : ''}>›</button>
+          ${isToday ? '' : '<button class="today-link" id="go-today">Today</button>'}
+        </div>
+      </div>
+      <div class="streak-card"><span><b>🔥 ${streaks(list).current}</b> day streak</span><span class="best">best ${streaks(list).best}</span></div>
+      <div class="progress"><div class="progress-text"><span>${isToday ? 'Today' : 'This day'}</span><b>${completedCount} of ${list.items.length}</b></div><div class="progress-track"><div class="progress-fill" style="width:${list.items.length ? Math.round(completedCount / list.items.length * 100) : 0}%"></div></div></div>
+      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
+      ${addMode ? `<form id="add-form" class="add-form"><label class="sr-only" for="new-item">New ${title} item</label><input id="new-item" maxlength="70" placeholder="New ${title.toLowerCase()} item…" autocomplete="off"><button type="button" class="cancel-add" id="cancel-add">Cancel</button><button type="submit" aria-label="Add item">＋</button></form>` : ''}
+      <ul class="checklist" aria-label="${title} checklist">
+        ${list.items.length ? list.items.map((item, index) => {
+          const checked = done.includes(item.id);
+          return `<li class="check-row ${checked ? 'checked' : ''}">
+            ${editMode ? `<button class="reorder" data-move="${index}" aria-label="Move ${escapeHtml(item.label)} down">↕</button>` : ''}
+            <button class="check-toggle" data-check="${escapeHtml(item.id)}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${escapeHtml(item.label)}" aria-pressed="${checked}"><span class="checkmark"></span><span class="item-label">${escapeHtml(item.label)}</span></button>
+            ${editMode ? `<button class="rename-item" data-rename="${escapeHtml(item.id)}">Rename</button><button class="delete-item" data-delete="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.label)}">×</button>` : ''}
+          </li>`;
+        }).join('') : `<li class="empty-row"><span class="empty-mark">＋</span><span>Your list starts here.<br><small>Tap ⋯ in the top corner to add a habit.</small></span></li>`}
+      </ul>`;
+
+    $('#prev-day').onclick = () => shiftDate(-1);
+    $('#next-day').onclick = () => shiftDate(1);
+    $('#go-today')?.addEventListener('click', () => { selectedDate = localDateKey(new Date()); render(); });
+    $('#done-editing')?.addEventListener('click', () => { editMode = false; render(); });
+    $('#cancel-add')?.addEventListener('click', () => { addMode = false; render(); });
+    $('#new-item')?.addEventListener('keydown', (event) => { if (event.key === 'Escape') { addMode = false; render(); } });
+    if ($('#add-form')) $('#add-form').onsubmit = (event) => {
+      event.preventDefault();
+      const input = $('#new-item');
+      const label = input.value.trim();
+      if (!label) return input.focus();
+      commit(addChecklistItem(state, key, label));
+      $('#new-item').focus();
+    };
+    document.querySelectorAll('[data-check]').forEach((button) => button.onclick = () => commit(toggleChecklistItem(state, key, selectedDate, button.dataset.check)));
+    document.querySelectorAll('[data-rename]').forEach((button) => button.onclick = () => {
+      const item = state.lists[key].items.find((entry) => entry.id === button.dataset.rename);
+      const label = window.prompt('Rename checklist item', item?.label || '');
+      if (label !== null && label.trim()) commit(renameChecklistItem(state, key, button.dataset.rename, label));
+    });
+    document.querySelectorAll('[data-delete]').forEach((button) => button.onclick = () => {
+      if (!window.confirm('Delete this checklist item? Past days keep their history.')) return;
+      const next = copy(state);
+      next.lists[key].items = next.lists[key].items.filter((item) => item.id !== button.dataset.delete);
+      const today = localDateKey(new Date());
+      if (next.lists[key].completions[today]) next.lists[key].completions[today] = next.lists[key].completions[today].filter((id) => id !== button.dataset.delete);
+      commit(next);
+    });
+    document.querySelectorAll('[data-move]').forEach((button) => button.onclick = () => {
+      const next = copy(state); const index = Number(button.dataset.move); const target = Math.min(next.lists[key].items.length - 1, index + 1);
+      [next.lists[key].items[index], next.lists[key].items[target]] = [next.lists[key].items[target], next.lists[key].items[index]]; commit(next);
+    });
+  }
+
+  function habitStreak(list, id) {
+    const today = localDateKey(new Date());
+    const has = (date) => (list.completions[date] || []).includes(id);
+    const d = new Date(`${today}T12:00:00`);
+    if (!has(today)) d.setDate(d.getDate() - 1);
+    let n = 0;
+    while (has(localDateKey(d)) && n < 3650) { n += 1; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+
+  function renderPersonal() {
+    const key = 'personal';
+    const list = state.lists[key];
+    const todayKey = localDateKey(new Date());
+    const isToday = selectedDate === todayKey;
+    const done = list.completions[selectedDate] || [];
+    const completed = list.items.filter((item) => done.includes(item.id)).length;
+    const total = list.items.length;
+    const st = streaks(list);
+
+    // week strip (Sunday to Saturday) around the selected day
+    const sel = new Date(`${selectedDate}T12:00:00`);
+    const start = new Date(sel); start.setDate(sel.getDate() - sel.getDay());
+    const week = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+    const nextStart = new Date(start); nextStart.setDate(start.getDate() + 7);
+    const letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    const strip = week.map((d, i) => {
+      const k = localDateKey(d);
+      const future = k > todayKey, isSel = k === selectedDate;
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${future ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}${k === todayKey ? '<i class="tdot"></i>' : ''}</button>`;
+    }).join('');
+    const weekDots = week.map((d, i) => {
+      const k = localDateKey(d);
+      const cls = k > todayKey ? 'na' : isFull(list, k) ? 'on' : 'off';
+      return `<span class="wk"><small>${letters[i]}</small><i class="dot ${cls}"></i></span>`;
+    }).join('');
+
+    const pctDone = total ? completed / total * 100 : 0;
+    const message = !total ? 'Add your first habit below.' : completed === total ? 'All habits done. Great work!' : `${completed} of ${total} habits completed ${isToday ? 'today' : 'that day'} · Keep it up!`;
+    const title = isToday ? "Today's Focus" : `${formatDate(selectedDate, { weekday: 'long' })}'s Focus`;
+
+    // group habits by section, in order of first appearance
+    const hasSections = list.items.some((item) => item.section);
+    const sections = [];
+    list.items.forEach((item) => {
+      const name = item.section || (hasSections ? 'Habits' : '');
+      let group = sections.find((g) => g.name === name);
+      if (!group) { group = { name, items: [] }; sections.push(group); }
+      group.items.push(item);
+    });
+    const sectionNames = [...new Set(list.items.map((i) => i.section).filter(Boolean))];
+    const form = (item) => `<form class="hform" id="${item ? 'edit-form' : 'add-form'}" data-id="${item ? escapeHtml(item.id) : ''}">
+        <input id="${item ? 'edit-name' : 'new-item'}" maxlength="70" placeholder="Habit name" aria-label="Habit name" autocomplete="off" value="${item ? escapeHtml(item.label) : ''}">
+        <div class="row2"><input name="section" list="sections" maxlength="40" placeholder="Section (Morning…)" aria-label="Section" value="${item ? escapeHtml(item.section || '') : ''}"><input name="tag" maxlength="40" placeholder="Tag (Health…)" aria-label="Tag" value="${item ? escapeHtml(item.tag || '') : ''}"></div>
+        <input name="note" maxlength="40" placeholder="Note on the right (1 capsule…)" aria-label="Note" value="${item ? escapeHtml(item.note || '') : ''}">
+        <div class="actions"><button type="button" class="cancel" data-cancel>Cancel</button><button type="submit" class="save">${item ? 'Save' : 'Add habit'}</button></div>
+      </form>`;
+
+    const row = (item, index, peers) => {
+      const checked = done.includes(item.id);
+      const name = escapeHtml(item.label);
+      const id = escapeHtml(item.id);
+      const streak = habitStreak(list, item.id);
+      const right = editMode
+        ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === peers.length - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-edit="${id}" aria-label="Edit ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
+        : (item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '');
+      return `<div class="hcard ${checked ? 'checked' : ''}">
+          <button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hcircle">${checked ? '✓' : ''}</span>
+            <span class="htext"><span class="hname2">${name}</span><span class="hmeta">Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span></button>
+          ${right}</div>${editingId === item.id ? form(item) : ''}`;
+    };
+
+    $('#screen').innerHTML = `
+      <div class="screen-head">
+        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
+        <h1>Personal</h1>
+      </div>
+      <div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${strip}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>
+      <section class="focus" aria-label="${title}">
+        <div class="ring" role="img" aria-label="${completed} of ${total} habits done"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="41" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="#1e6fd9" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed} / ${total}</span></div>
+        <div class="fbody"><h2>${title}</h2>
+          <div class="frow"><div><b>🔥 ${st.current} Day Streak</b><div class="fbest">Best: ${st.best} days</div></div><div class="wkdots" aria-hidden="true">${weekDots}</div></div>
+          <p class="fmsg">${message}</p></div>
+      </section>
+      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
+      ${sections.map((g) => `<section>${g.name ? `<h2 class="sec-title">${escapeHtml(g.name)}</h2>` : ''}${g.items.map((item, i) => row(item, i, g.items)).join('')}</section>`).join('')}
+      ${total ? '' : '<p class="muted" style="text-align:center">Your list starts here.</p>'}
+      <datalist id="sections">${sectionNames.map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
+      ${addMode ? form(null) : '<button class="addpill" id="add-habit"><span aria-hidden="true">⊕</span> Add Habit</button>'}`;
+
+    document.querySelectorAll('[data-day]').forEach((b) => b.onclick = () => { selectedDate = b.dataset.day; render(); });
+    const shiftWeek = (n) => { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() + n * 7); const k = localDateKey(d); selectedDate = k > todayKey ? todayKey : k; render(); };
+    $('#prev-week').onclick = () => shiftWeek(-1);
+    $('#next-week').onclick = () => shiftWeek(1);
+    $('#done-editing')?.addEventListener('click', () => { editMode = false; editingId = null; render(); });
+    $('#add-habit')?.addEventListener('click', () => { addMode = true; editMode = false; editingId = null; render(); $('#new-item')?.focus(); });
+    document.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => { addMode = false; editingId = null; render(); });
+    const read = (formEl) => ({ label: formEl.querySelector('input[placeholder="Habit name"]').value, extra: { section: formEl.querySelector('[name=section]').value, tag: formEl.querySelector('[name=tag]').value, note: formEl.querySelector('[name=note]').value } });
+    if ($('#add-form')) $('#add-form').onsubmit = (event) => {
+      event.preventDefault();
+      const { label, extra } = read(event.target);
+      if (!label.trim()) return $('#new-item').focus();
+      addMode = false;
+      commit(addChecklistItem(state, key, label, undefined, extra));
+    };
+    if ($('#edit-form')) $('#edit-form').onsubmit = (event) => {
+      event.preventDefault();
+      const { label, extra } = read(event.target);
+      if (!label.trim()) return $('#edit-name').focus();
+      const id = event.target.dataset.id; editingId = null;
+      commit(updateChecklistItem(state, key, id, label, extra));
+    };
+    document.querySelectorAll('[data-check]').forEach((b) => b.onclick = () => commit(toggleChecklistItem(state, key, selectedDate, b.dataset.check)));
+    document.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { editingId = editingId === b.dataset.edit ? null : b.dataset.edit; render(); $('#edit-name')?.focus(); });
+    document.querySelectorAll('[data-shift]').forEach((b) => b.onclick = () => {
+      const next = copy(state);
+      const items = next.lists[key].items;
+      const item = items.find((e) => e.id === b.dataset.id);
+      const peers = items.filter((e) => (e.section || '') === (item.section || ''));
+      const other = peers[peers.indexOf(item) + Number(b.dataset.shift)];
+      if (!other) return;
+      const a = items.indexOf(item), c = items.indexOf(other);
+      [items[a], items[c]] = [other, item];
+      commit(next);
+    });
+    document.querySelectorAll('[data-delete]').forEach((b) => b.onclick = () => {
+      if (!window.confirm('Delete this habit? Past days keep their history.')) return;
+      const next = copy(state);
+      next.lists[key].items = next.lists[key].items.filter((item) => item.id !== b.dataset.delete);
+      if (next.lists[key].completions[todayKey]) next.lists[key].completions[todayKey] = next.lists[key].completions[todayKey].filter((id) => id !== b.dataset.delete);
+      commit(next);
+    });
+  }
+
+  function shiftDate(delta) {
+    const date = new Date(`${selectedDate}T12:00:00`);
+    date.setDate(date.getDate() + delta);
+    const next = localDateKey(date);
+    if (next <= localDateKey(new Date())) { selectedDate = next; render(); }
+  }
+
+  function weekStripHtml() {
+    const todayKey = localDateKey(new Date());
+    const sel = new Date(`${selectedDate}T12:00:00`);
+    const start = new Date(sel); start.setDate(sel.getDate() - sel.getDay());
+    const nextStart = new Date(start); nextStart.setDate(start.getDate() + 7);
+    const letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; }).map((d, i) => {
+      const k = localDateKey(d);
+      const isSel = k === selectedDate;
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${k > todayKey ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}${k === todayKey ? '<i class="tdot"></i>' : ''}</button>`;
+    }).join('');
+    return `<div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${days}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>`;
+  }
+
+  function bindWeekStrip() {
+    const todayKey = localDateKey(new Date());
+    document.querySelectorAll('[data-day]').forEach((b) => b.onclick = () => { selectedDate = b.dataset.day; render(); });
+    const shiftWeek = (n) => { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() + n * 7); const k = localDateKey(d); selectedDate = k > todayKey ? todayKey : k; render(); };
+    $('#prev-week').onclick = () => shiftWeek(-1);
+    $('#next-week').onclick = () => shiftWeek(1);
+  }
+
+  function renderSubstance() {
+    const isToday = selectedDate === localDateKey(new Date());
+    const { items, counts } = state.substance;
+    const day = counts[selectedDate] || {};
+    const doses = (state.substance.doses || {})[selectedDate] || {};
+    const mgOf = (kind) => (doses[kind] || []).reduce((a, b) => a + b, 0);
+    const countOf = (g) => items.filter((item) => item.group === g).reduce((sum, item) => sum + (day[item.id] || 0), 0);
+    const when = isToday ? 'today' : 'that day';
+    const row = (item, index, total) => {
+      const name = escapeHtml(item.label);
+      const id = escapeHtml(item.id);
+      const count = day[item.id] || 0;
+      const right = editMode
+        ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === total - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-rename="${id}" aria-label="Rename ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
+        : `<div class="counter-controls"><button data-delta="-1" data-id="${id}" aria-label="Decrease ${name}" ${count === 0 ? 'disabled' : ''}>−</button><output>${count}</output><button data-delta="1" data-id="${id}" aria-label="Increase ${name}">+</button></div>`;
+      return `<div class="hcard"><div class="htext"><span class="hname2">${name}</span><span class="hmeta">${count ? `${count} ${when}` : 'Nothing logged'}</span></div>${right}</div>`;
+    };
+    const stat = (n, label) => `<div><b>${n}</b><span>${label}</span></div>`;
+    $('#screen').innerHTML = `
+      <div class="screen-head">
+        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
+        <h1>Substance</h1>
+      </div>
+      ${weekStripHtml()}
+      <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Log" : `${formatDate(selectedDate, { weekday: 'long' })}'s Log`}</h2>
+        <div class="sumgrid">${stat(countOf('drinks'), 'Drinks')}${stat(countOf('nicotine'), 'Nicotine')}${stat(mgOf('caffeine') + ' mg', 'Caffeine')}${stat(mgOf('weed') + ' mg', 'Weed')}</div></section>
+      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
+      ${addMode ? `<form id="add-form" class="hform"><input id="new-item" maxlength="40" placeholder="New item…" aria-label="New item" autocomplete="off"><div class="row2"><select id="new-group" class="dose-select" aria-label="Section">${Object.entries(groups).map(([g, t]) => `<option value="${g}">${t}</option>`).join('')}</select></div><div class="actions"><button type="button" class="cancel" id="cancel-add">Cancel</button><button type="submit" class="save">Add item</button></div></form>` : ''}
+      ${Object.entries(groups).map(([g, title]) => {
+        const list = items.filter((item) => item.group === g);
+        return `<section><h2 class="sec-title">${title}</h2>${list.map((item, i) => row(item, i, list.length)).join('') || '<p class="history-empty">Nothing here. Use ⋯ to add an item.</p>'}</section>`;
+      }).join('')}
+      <section><h2 class="sec-title">Dosage Log</h2>${Object.entries(DOSES).map(([kind, cfg]) => {
+        const entries = doses[kind] || [];
+        return `<div class="hcard dosecard"><div class="dose-top"><div class="htext"><span class="hname2">${cfg.label}</span><span class="hmeta">${mgOf(kind)} mg · ${entries.length} logged</span></div>
+          <div class="dose-ctl"><select class="dose-select" data-kind="${kind}" aria-label="${cfg.label} dose">${cfg.options.map((mg) => `<option value="${mg}" ${doseChoice[kind] === mg ? 'selected' : ''}>${mg} mg</option>`).join('')}</select><button class="dose-log" data-log="${kind}">Log</button></div></div>
+          ${entries.length ? `<div class="chips">${entries.map((mg, i) => `<button class="chip" data-undo="${kind}:${i}" aria-label="Remove ${mg} mg ${cfg.label} entry">${mg} mg ✕</button>`).join('')}</div>` : ''}</div>`;
+      }).join('')}</section>
+      ${addMode ? '' : '<button class="addpill" id="add-item"><span aria-hidden="true">⊕</span> Add Item</button>'}`;
+
+    const update = (change) => { const next = copy(state); change(next.substance); commit(next); };
+    bindWeekStrip();
+    $('#add-item')?.addEventListener('click', () => { addMode = true; editMode = false; render(); $('#new-item')?.focus(); });
+    $('#done-editing')?.addEventListener('click', () => { editMode = false; render(); });
+    $('#cancel-add')?.addEventListener('click', () => { addMode = false; render(); });
+    if ($('#add-form')) $('#add-form').onsubmit = (event) => {
+      event.preventDefault();
+      const label = $('#new-item').value.trim();
+      const group = $('#new-group').value;
+      if (!label) return $('#new-item').focus();
+      addMode = false;
+      update((sub) => sub.items.push({ id: `sub-${Date.now()}`, label, group }));
+    };
+    document.querySelectorAll('.dose-select').forEach((sel) => sel.onchange = () => { doseChoice[sel.dataset.kind] = Number(sel.value); });
+    document.querySelectorAll('[data-log]').forEach((b) => b.onclick = () => commit(addDose(state, selectedDate, b.dataset.log, doseChoice[b.dataset.log])));
+    document.querySelectorAll('[data-undo]').forEach((b) => b.onclick = () => { const [kind, i] = b.dataset.undo.split(':'); commit(removeDose(state, selectedDate, kind, Number(i))); });
+    document.querySelectorAll('[data-delta]').forEach((button) => button.onclick = () => commit(adjustCount(state, selectedDate, button.dataset.id, Number(button.dataset.delta))));
+    document.querySelectorAll('[data-shift]').forEach((button) => button.onclick = () => update((sub) => {
+      const item = sub.items.find((entry) => entry.id === button.dataset.id);
+      const peers = sub.items.filter((entry) => entry.group === item.group);
+      const other = peers[peers.indexOf(item) + Number(button.dataset.shift)];
+      if (!other) return;
+      const a = sub.items.indexOf(item); const b = sub.items.indexOf(other);
+      [sub.items[a], sub.items[b]] = [other, item];
+    }));
+    document.querySelectorAll('[data-rename]').forEach((button) => button.onclick = () => {
+      const current = items.find((entry) => entry.id === button.dataset.rename);
+      const label = window.prompt('Rename item', current.label);
+      if (label && label.trim()) update((sub) => { sub.items.find((entry) => entry.id === current.id).label = label.trim(); });
+    });
+    document.querySelectorAll('[data-delete]').forEach((button) => button.onclick = () => {
+      if (!window.confirm('Delete this item? Its saved counts will also be removed.')) return;
+      update((sub) => {
+        sub.items = sub.items.filter((entry) => entry.id !== button.dataset.delete);
+        Object.values(sub.counts).forEach((d) => delete d[button.dataset.delete]);
+      });
+    });
+  }
+
+  // If the app stays open past midnight, move "today" forward.
+  let knownToday = selectedDate;
+  function checkDay() {
+    const today = localDateKey(new Date());
+    if (today === knownToday) return;
+    if (selectedDate === knownToday) selectedDate = today;
+    knownToday = today;
+    snapshot(state); save();
+    render();
+  }
+  document.addEventListener('visibilitychange', checkDay);
+  setInterval(checkDay, 30000);
+
+  document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => { selectedTab = button.dataset.tab; editMode = false; addMode = false; editingId = null; DayMarkGraphs.setEditing(false); menuOpen = false; render(); }));
+  document.addEventListener('click', (event) => { if (menuOpen && !event.target.closest('#tab-actions')) closeMenu(false); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menuOpen) closeMenu(true); });
+  snapshot(state); save();
+  render();
+})(typeof window !== 'undefined' ? window : globalThis);

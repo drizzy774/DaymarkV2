@@ -201,6 +201,7 @@
   // Top-right "⋯" menu. Its actions always apply to the list of the tab that is open.
   function renderTabActions() {
     const container = $('#tab-actions');
+    if (selectedTab === 'substance') { menuOpen = false; container.innerHTML = ''; return; }
     if (selectedTab === 'data') {
       container.innerHTML = `
         <button class="more-button" id="more-button" aria-label="Data options" aria-haspopup="menu" aria-expanded="${menuOpen}" aria-controls="tab-menu">⋯</button>
@@ -334,6 +335,66 @@
     });
   }
 
+  let audioCtx = null;
+  function playChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = audioCtx || new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const t = audioCtx.currentTime;
+      [[659.25, 0], [987.77, 0.09]].forEach(([freq, delay]) => {
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.type = 'sine'; osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, t + delay);
+        gain.gain.exponentialRampToValueAtTime(0.18, t + delay + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.4);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(t + delay); osc.stop(t + delay + 0.45);
+      });
+    } catch (error) { /* sound is optional */ }
+  }
+
+  // Slide every habit card from where it was to where it is now.
+  // A habit being completed falls behind the others and bounces once at the bottom;
+  // a habit being un-checked rises in front of the others.
+  function animateMoves(before, movedId, completed) {
+    if (!before || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    const touched = [];
+    let pending = 0;
+    const settle = () => { pending -= 1; if (pending <= 0) touched.forEach((card) => { card.style.position = ''; card.style.zIndex = ''; }); };
+    document.querySelectorAll('.hcard[data-id]').forEach((card) => {
+      if (!card.animate) return;
+      const old = before.get(card.dataset.id);
+      if (!old) return;
+      const now = card.getBoundingClientRect();
+      const dx = old.left - now.left, dy = old.top - now.top;
+      const moved = card.dataset.id === movedId;
+      if (!dx && !dy && !moved) return;
+      card.style.position = 'relative';
+      card.style.zIndex = moved ? (completed ? '0' : '3') : (completed ? '1' : '2');
+      touched.push(card);
+      let slide;
+      if (moved && completed) {
+        slide = card.animate([
+          { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 1, easing: 'cubic-bezier(.5, 0, .9, .5)' },
+          { offset: 0.78, transform: 'translate(0, 0) scale(.96)', opacity: 0.8, easing: 'ease-out' },
+          { offset: 0.9, transform: 'translate(0, -6px) scale(1)', opacity: 1, easing: 'ease-in' },
+          { transform: 'translate(0, 0) scale(1)', opacity: 1 }
+        ], { duration: 800 });
+      } else {
+        slide = card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: moved ? 650 : 450, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      }
+      pending += 1;
+      slide.onfinish = settle;
+      slide.oncancel = settle;
+      if (moved && completed) {
+        const circle = card.querySelector('.hcircle');
+        if (circle && circle.animate) circle.animate([{ transform: 'scale(.6)' }, { transform: 'scale(1.25)' }, { transform: 'scale(1)' }], { duration: 400, easing: 'ease-out' });
+      }
+    });
+  }
+
   function habitStreak(list, id) {
     const today = localDateKey(new Date());
     const has = (date) => (list.completions[date] || []).includes(id);
@@ -378,7 +439,8 @@
     // group habits by section, in order of first appearance
     const hasSections = list.items.some((item) => item.section);
     const sections = [];
-    list.items.forEach((item) => {
+    const finished = editMode ? [] : list.items.filter((item) => done.includes(item.id));
+    (editMode ? list.items : list.items.filter((item) => !done.includes(item.id))).forEach((item) => {
       const name = item.section || (hasSections ? 'Habits' : '');
       let group = sections.find((g) => g.name === name);
       if (!group) { group = { name, items: [] }; sections.push(group); }
@@ -400,7 +462,7 @@
       const right = editMode
         ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === peers.length - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-edit="${id}" aria-label="Edit ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
         : (item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '');
-      return `<div class="hcard ${checked ? 'checked' : ''}">
+      return `<div class="hcard ${checked ? 'checked' : ''}" data-id="${id}">
           <button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hcircle">${checked ? '✓' : ''}</span>
             <span class="htext"><span class="hname2">${name}</span><span class="hmeta">Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span></button>
           ${right}</div>${editingId === item.id ? form(item) : ''}`;
@@ -420,6 +482,7 @@
       </section>
       ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
       ${sections.map((g) => `<section>${g.name ? `<h2 class="sec-title">${escapeHtml(g.name)}</h2>` : ''}${g.items.map((item, i) => row(item, i, g.items)).join('')}</section>`).join('')}
+      ${finished.length ? `<section class="completed-section"><h2 class="sec-title">Completed · ${finished.length}</h2>${finished.map((item, i) => row(item, i, finished)).join('')}</section>` : ''}
       ${total ? '' : '<p class="muted" style="text-align:center">Your list starts here.</p>'}
       <datalist id="sections">${sectionNames.map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
       ${addMode ? form(null) : '<button class="addpill" id="add-habit"><span aria-hidden="true">⊕</span> Add Habit</button>'}`;
@@ -446,7 +509,14 @@
       const id = event.target.dataset.id; editingId = null;
       commit(updateChecklistItem(state, key, id, label, extra));
     };
-    document.querySelectorAll('[data-check]').forEach((b) => b.onclick = () => commit(toggleChecklistItem(state, key, selectedDate, b.dataset.check)));
+    document.querySelectorAll('[data-check]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.check;
+      const becomesDone = !(list.completions[selectedDate] || []).includes(id);
+      const before = new Map([...document.querySelectorAll('.hcard[data-id]')].map((card) => [card.dataset.id, card.getBoundingClientRect()]));
+      commit(toggleChecklistItem(state, key, selectedDate, id));
+      if (becomesDone) playChime();
+      animateMoves(before, id, becomesDone);
+    });
     document.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { editingId = editingId === b.dataset.edit ? null : b.dataset.edit; render(); $('#edit-name')?.focus(); });
     document.querySelectorAll('[data-shift]').forEach((b) => b.onclick = () => {
       const next = copy(state);
@@ -498,6 +568,7 @@
   }
 
   function renderSubstance() {
+    editMode = false; addMode = false; // the Substance list is fixed; only Personal can be edited
     const isToday = selectedDate === localDateKey(new Date());
     const { items, counts } = state.substance;
     const day = counts[selectedDate] || {};
@@ -535,7 +606,7 @@
           <div class="dose-ctl"><select class="dose-select" data-kind="${kind}" aria-label="${cfg.label} dose">${cfg.options.map((mg) => `<option value="${mg}" ${doseChoice[kind] === mg ? 'selected' : ''}>${mg} mg</option>`).join('')}</select><button class="dose-log" data-log="${kind}">Log</button></div></div>
           ${entries.length ? `<div class="chips">${entries.map((mg, i) => `<button class="chip" data-undo="${kind}:${i}" aria-label="Remove ${mg} mg ${cfg.label} entry">${mg} mg ✕</button>`).join('')}</div>` : ''}</div>`;
       }).join('')}</section>
-      ${addMode ? '' : '<button class="addpill" id="add-item"><span aria-hidden="true">⊕</span> Add Item</button>'}`;
+`;
 
     const update = (change) => { const next = copy(state); change(next.substance); commit(next); };
     bindWeekStrip();

@@ -661,6 +661,32 @@
   setInterval(checkDay, 30000);
 
   document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => { selectedTab = button.dataset.tab; editMode = false; addMode = false; editingId = null; DayMarkGraphs.setEditing(false); menuOpen = false; render(); }));
+
+  // Swipe left or right to change tabs (tapping the tab bar still works).
+  (function enableSwipe() {
+    const order = [...document.querySelectorAll('[data-tab]')].map((button) => button.dataset.tab);
+    let start = null;
+    document.addEventListener('touchstart', (event) => {
+      start = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY, target: event.target } : null;
+    }, { passive: true });
+    document.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+    document.addEventListener('touchend', (event) => {
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - start.x, dy = touch.clientY - start.y;
+      const target = start.target;
+      start = null;
+      if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;                 // must be a clear horizontal swipe
+      if (target.closest && target.closest('input, select, textarea, .seg, .menu')) return;  // leave controls alone
+      if (editMode || addMode || editingId || menuOpen || DayMarkGraphs.isEditing()) return; // not while editing
+      const next = order.indexOf(selectedTab) + (dx < 0 ? 1 : -1);
+      if (next < 0 || next >= order.length) return;
+      document.querySelector(`[data-tab="${order[next]}"]`).click();
+      const screen = $('#screen');
+      const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (screen.animate && !calm) screen.animate([{ transform: `translateX(${dx < 0 ? 32 : -32}px)`, opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }], { duration: 240, easing: 'ease-out' });
+    }, { passive: true });
+  })();
   document.addEventListener('click', (event) => { if (menuOpen && !event.target.closest('#tab-actions')) closeMenu(false); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menuOpen) closeMenu(true); });
   snapshot(state); save();

@@ -7,7 +7,7 @@
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (n) => String(Math.round(n * 10) / 10);
-  const DRINK = '#1e6fd9', NIC = '#8fb0dc', CAF = '#0f8a8a', WEED = '#3f9b5f';
+  const DRINK = '#60a5fa', NIC = '#a78bfa', CAF = '#2dd4bf', WEED = '#4ade80';
   const VS = { '7D': 'vs last week', '30D': 'vs prior 30 days', Month: 'vs last month', Year: 'vs last year' };
   const THIS = { '7D': 'this week', '30D': 'in the last 30 days', Month: 'this month', Year: 'this year' };
   const RANGES = ['7D', '30D', 'Month', 'Year'];
@@ -173,7 +173,7 @@
     const X0 = 34, W = 296, Y0 = 10, H = 150, slot = W / bars.length, bw = Math.min(30, slot * 0.7);
     const yv = (v) => Y0 + H - v / max * H;
     let svg = '';
-    for (let v = 0; v <= max; v += step) svg += `<line x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}" stroke="rgba(255,255,255,.9)"/><text x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end" font-size="11" fill="#3d5a78">${v}</text>`;
+    for (let v = 0; v <= max; v += step) svg += `<line x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}" stroke="rgba(255,255,255,.10)"/><text x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end" font-size="11" fill="#a6afd3">${v}</text>`;
     bars.forEach((b, i) => {
       const x = X0 + i * slot + (slot - bw) / 2;
       let acc = 0;
@@ -183,7 +183,7 @@
         svg += `<rect x="${x}" y="${yv(acc + v)}" width="${bw}" height="${v / max * H}" fill="${series[j].color}" rx="${j === last ? 3 : 0}"/>`;
         acc += v;
       });
-      if (b.label !== '') svg += `<text x="${x + bw / 2}" y="${Y0 + H + 18}" text-anchor="middle" font-size="11" fill="#3d5a78">${b.label}</text>`;
+      if (b.label !== '') svg += `<text x="${x + bw / 2}" y="${Y0 + H + 18}" text-anchor="middle" font-size="11" fill="#a6afd3">${b.label}</text>`;
     });
     return `<section class="glass"><h3 class="big">${title} (${PERIOD[range]})</h3>
       <p class="muted">${subtitle}${range === 'Year' ? ', total per month' : ''}</p>

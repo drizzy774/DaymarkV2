@@ -395,6 +395,47 @@
     });
   }
 
+  // Purely visual: pick an icon and accent color for a habit from its words.
+  const ICONS = {
+    pill: '<g transform="rotate(-45 12 12)"><rect x="3" y="8" width="18" height="8" rx="4"/><path d="M12 8v8"/></g>',
+    dumbbell: '<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>',
+    shaker: '<path d="M8.5 3.5h7l-1 4v11.2a1.8 1.8 0 01-1.8 1.8h-1.4a1.8 1.8 0 01-1.8-1.8V7.5zM8.5 8.5h7"/>',
+    drop: '<path d="M12 3.5s6 6.3 6 10.8a6 6 0 01-12 0C6 9.800 12 3.500 12 3.500z"/>',
+    book: '<path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13"/>',
+    house: '<path d="M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6"/>',
+    moon: '<path d="M20 14.500A8 8 0 019.500 4a8 8 0 1010.500 10.500z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>',
+    shield: '<path d="M12 3l7 3v5.500c0 4.300-3 7.700-7 9.500-4-1.800-7-5.200-7-9.500V6z"/>',
+    heart: '<path d="M12 20s-7.500-4.600-7.500-10.200A4.200 4.200 0 0112 7.400a4.200 4.200 0 017.500 2.400C19.500 15.400 12 20 12 20z"/>'
+  };
+  const ICON_RULES = [
+    [/no fap|quit|avoid|sober|clean/, 'shield'],
+    [/supplement|vitamin|capsule|pill|\bmeds?\b|medicat/, 'pill'],
+    [/workout|gym|lift|exercise|\brun|train|fitness|cardio/, 'dumbbell'],
+    [/gainer|protein|shake|creatine/, 'shaker'],
+    [/water|hydrat|drink/, 'drop'],
+    [/read|book|study|learn|journal|mindset/, 'book'],
+    [/license|real.?estate|career|\bwork\b|job|business/, 'house'],
+    [/sleep|bed|night|nap/, 'moon'],
+    [/morning|wake|sunrise/, 'sun'],
+    [/health/, 'heart']
+  ];
+  const TAG_COLORS = { health: '#7aa7ff', fitness: '#ff9f7a', mindset: '#4fd8c8', career: '#f2c36b' };
+  const PALETTE = ['#7aa7ff', '#ff9f7a', '#4fd8c8', '#f2c36b', '#b79cff', '#f58ac0'];
+  function habitLook(item) {
+    const label = item.label.toLowerCase();
+    const group = `${item.tag || ''} ${item.section || ''}`.toLowerCase();
+    const hit = ICON_RULES.find(([re]) => re.test(label)) || ICON_RULES.find(([re]) => re.test(group));
+    const seed = (item.tag || item.label).toLowerCase();
+    let h = 0;
+    for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const color = TAG_COLORS[(item.tag || '').toLowerCase()] || PALETTE[h % PALETTE.length];
+    const inner = hit ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[hit[1]]}</svg>` : `<b>${escapeHtml(item.label.trim().charAt(0).toUpperCase())}</b>`;
+    return { color, inner };
+  }
+  const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3-1.500 4.500-3 6.500S6.500 13 8 16.500C9 19 10.800 20.500 12 20.500c3.500 0 6-2.700 6-6 0-3-1.800-4.500-3-6-.5 1.500-1.500 2.500-2.500 2.500C13.500 8.500 13.500 5 12 3z"/></svg>';
+  const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800z"/></svg>';
+
   function habitStreak(list, id) {
     const today = localDateKey(new Date());
     const has = (date) => (list.completions[date] || []).includes(id);
@@ -423,17 +464,20 @@
     const letters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
     const strip = week.map((d, i) => {
       const k = localDateKey(d);
-      const future = k > todayKey, isSel = k === selectedDate;
-      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${future ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}${k === todayKey ? '<i class="tdot"></i>' : ''}</button>`;
+      const future = k > todayKey, isSel = k === selectedDate, full = !future && isFull(list, k);
+      const dot = k === todayKey ? 'now' : future ? 'ghost' : full ? 'on' : '';
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${future ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}${full ? ', all habits done' : ''}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}<i class="wdot ${dot}" aria-hidden="true"></i></button>`;
     }).join('');
     const weekDots = week.map((d, i) => {
       const k = localDateKey(d);
-      const cls = k > todayKey ? 'na' : isFull(list, k) ? 'on' : 'off';
-      return `<span class="wk"><small>${letters[i]}</small><i class="dot ${cls}"></i></span>`;
+      const cls = k > todayKey ? 'na' : isFull(list, k) ? 'on' : '';
+      return `<span class="wkc ${cls}">${letters[i]}</span>`;
     }).join('');
 
     const pctDone = total ? completed / total * 100 : 0;
     const message = !total ? 'Add your first habit below.' : completed === total ? 'All habits done. Great work!' : `${completed} of ${total} habits completed ${isToday ? 'today' : 'that day'} · Keep it up!`;
+    const chipText = !total ? 'Add your first habit to begin' : completed === total ? 'Day complete. Your streak is safe' : st.current === 0 ? 'Complete every habit to start your streak' : `Finish today to keep your ${st.current}-day streak`;
+    const dateChip = `${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}`;
     const title = isToday ? "Today's Focus" : `${formatDate(selectedDate, { weekday: 'long' })}'s Focus`;
 
     // group habits by section, in order of first appearance
@@ -459,28 +503,33 @@
       const name = escapeHtml(item.label);
       const id = escapeHtml(item.id);
       const streak = habitStreak(list, item.id);
-      const right = editMode
+      const look = habitLook(item);
+      const edit = editMode
         ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === peers.length - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-edit="${id}" aria-label="Edit ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
-        : (item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '');
-      return `<div class="hcard ${checked ? 'checked' : ''}" data-id="${id}">
-          <button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hcircle">${checked ? '✓' : ''}</span>
-            <span class="htext"><span class="hname2">${name}</span><span class="hmeta">Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span></button>
-          ${right}</div>${editingId === item.id ? form(item) : ''}`;
+        : '';
+      const note = !editMode && item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '';
+      return `<div class="hcard ${checked ? 'checked' : ''} ${editMode ? 'editing' : ''}" data-id="${id}" style="--c:${look.color}">
+          <button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hicon" aria-hidden="true">${look.inner}</span>
+            <span class="htext"><span class="hrow"><span class="hname2">${name}</span>${note}</span><span class="hmeta">Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span><span class="hcircle">${checked ? '✓' : ''}</span></button>
+          ${edit}</div>${editingId === item.id ? form(item) : ''}`;
     };
 
     $('#screen').innerHTML = `
       <div class="screen-head">
         <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
-        <h1>Personal</h1>
+        <div class="titlerow"><h1>Personal</h1><span class="datechip">${dateChip}</span></div>
       </div>
       <div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${strip}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>
       <section class="focus" aria-label="${title}">
-        <div class="ring" role="img" aria-label="${completed} of ${total} habits done"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="41" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="#1e6fd9" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed} / ${total}</span></div>
-        <div class="fbody"><h2>${title}</h2>
-          <div class="frow"><div><b>🔥 ${st.current} Day Streak</b><div class="fbest">Best: ${st.best} days</div></div><div class="wkdots" aria-hidden="true">${weekDots}</div></div>
-          <p class="fmsg">${message}</p></div>
+        <div class="fhead"><h2>${title}</h2><p class="fmsg">${message}</p></div>
+        <div class="fgrid">
+          <div class="ring" role="img" aria-label="${completed} of ${total} habits done"><svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset=".55" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><circle cx="50" cy="50" r="41" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed}<i> / ${total}</i></span></div>
+          <div class="fbody streakbox"><div class="sbrow"><span class="flame">${FLAME}</span><div><b>${st.current} Day Streak</b><small>Best: ${st.best} days</small></div></div><div class="wkcircles" aria-hidden="true">${weekDots}</div></div>
+        </div>
+        <div class="fchip">${SPARK}<span>${chipText}</span></div>
       </section>
       ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
+      ${total ? `<div class="listhead"><span>Habits</span><span>${total} total</span></div>` : ''}
       ${sections.map((g) => `<section>${g.name ? `<h2 class="sec-title">${escapeHtml(g.name)}</h2>` : ''}${g.items.map((item, i) => row(item, i, g.items)).join('')}</section>`).join('')}
       ${finished.length ? `<section class="completed-section"><h2 class="sec-title">Completed · ${finished.length}</h2>${finished.map((item, i) => row(item, i, finished)).join('')}</section>` : ''}
       ${total ? '' : '<p class="muted" style="text-align:center">Your list starts here.</p>'}
@@ -554,7 +603,7 @@
     const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; }).map((d, i) => {
       const k = localDateKey(d);
       const isSel = k === selectedDate;
-      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${k > todayKey ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}${k === todayKey ? '<i class="tdot"></i>' : ''}</button>`;
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${k > todayKey ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}<i class="wdot ${k === todayKey ? 'now' : 'ghost'}" aria-hidden="true"></i></button>`;
     }).join('');
     return `<div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${days}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>`;
   }
@@ -589,7 +638,7 @@
     $('#screen').innerHTML = `
       <div class="screen-head">
         <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
-        <h1>Substance</h1>
+        <div class="titlerow"><h1>Substance</h1><span class="datechip">${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}</span></div>
       </div>
       ${weekStripHtml()}
       <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Log" : `${formatDate(selectedDate, { weekday: 'long' })}'s Log`}</h2>

@@ -125,7 +125,92 @@
     return next;
   }
 
-  const api = { createInitialState, addChecklistItem, renameChecklistItem, updateChecklistItem, toggleChecklistItem, migrate, adjustCount, addDose, removeDose, DOSES };
+  // ---- Substance logging: timestamped entries kept in step with the totals the Data tab reads ----
+  const SUBSTANCE_GOALS = { drinks: 2, nicotine: 10, caffeine: 400, weed: 30 }; // ring targets (caffeine is a daily cap)
+  const WEED_STEP_MG = 5;      // the weed − / + buttons move by this many mg
+  const WEED_SESSION_MG = 10;  // what "+1 Session" counts as, in mg THC
+  const SUB_KINDS = { drinks: { group: 'drinks' }, nicotine: { group: 'nicotine' }, caffeine: { mg: true }, weed: { mg: true } };
+  const SUB_EXTRA_ITEMS = [{ id: 'otherDrinks', label: 'Other', group: 'drinks' }];
+
+  function subTotals(sub, date) {
+    const items = sub.items || [];
+    const day = (sub.counts || {})[date] || {};
+    const doses = (sub.doses || {})[date] || {};
+    const sumGroup = (group) => items.filter((item) => item.group === group).reduce((sum, item) => sum + (day[item.id] || 0), 0);
+    const mg = (kind) => (doses[kind] || []).reduce((a, b) => a + b, 0);
+    return { drinks: sumGroup('drinks'), nicotine: sumGroup('nicotine'), caffeine: mg('caffeine'), weed: mg('weed') };
+  }
+
+  const subEntries = (sub, date, kind) => ((((sub || {}).log || {})[date]) || []).filter((entry) => entry.kind === kind);
+
+  function prepSubstance(next) {
+    const sub = next.substance;
+    sub.items = sub.items || [];
+    sub.counts = sub.counts || {};
+    sub.doses = sub.doses || {};
+    sub.log = sub.log || {};
+    return sub;
+  }
+
+  // entry: { label, t?, item + amount (drinks, nicotine) or mg (caffeine, weed) }
+  function logSubstance(state, date, kind, entry) {
+    if (!SUB_KINDS[kind]) return state;
+    const next = copy(state);
+    const sub = prepSubstance(next);
+    const t = entry.t || Date.now();
+    if (SUB_KINDS[kind].mg) {
+      const mg = Math.round(Number(entry.mg));
+      if (!(mg > 0)) return state;
+      const day = sub.doses[date] = sub.doses[date] || {};
+      day[kind] = [...(day[kind] || []), mg];
+      (sub.log[date] = sub.log[date] || []).push({ kind, label: entry.label, mg, t });
+    } else {
+      const amount = Math.floor(Number(entry.amount));
+      if (!(amount > 0)) return state;
+      if (!sub.items.some((item) => item.id === entry.item)) {
+        const extra = SUB_EXTRA_ITEMS.find((item) => item.id === entry.item);
+        if (!extra) return state;
+        sub.items.push({ ...extra });
+      }
+      const day = sub.counts[date] = sub.counts[date] || {};
+      day[entry.item] = (day[entry.item] || 0) + amount;
+      (sub.log[date] = sub.log[date] || []).push({ kind, item: entry.item, label: entry.label, amount, t });
+    }
+    return next;
+  }
+
+  // Removes the latest entry of a kind. For mg kinds, a stepMg takes off just that much of the latest dose.
+  function undoSubstance(state, date, kind, stepMg) {
+    if (!SUB_KINDS[kind]) return state;
+    const next = copy(state);
+    const sub = prepSubstance(next);
+    const log = sub.log[date] || [];
+    let at = -1;
+    for (let i = log.length - 1; i >= 0; i -= 1) { if (log[i].kind === kind) { at = i; break; } }
+    if (SUB_KINDS[kind].mg) {
+      const doses = ((sub.doses[date] || {})[kind]) || [];
+      if (!doses.length) return state;
+      const last = doses[doses.length - 1];
+      const cut = stepMg && last > stepMg ? stepMg : last;
+      if (cut < last) doses[doses.length - 1] = last - cut; else doses.pop();
+      if (at >= 0) { if (cut < log[at].mg) log[at].mg -= cut; else log.splice(at, 1); }
+    } else {
+      const day = sub.counts[date] || {};
+      if (at >= 0) {
+        const entry = log[at];
+        day[entry.item] = Math.max(0, (day[entry.item] || 0) - entry.amount);
+        log.splice(at, 1);
+      } else { // older data with no log: take one off the biggest count in this group
+        const ids = sub.items.filter((item) => item.group === SUB_KINDS[kind].group).map((item) => item.id);
+        const best = ids.sort((a, b) => (day[b] || 0) - (day[a] || 0))[0];
+        if (!best || !(day[best] > 0)) return state;
+        day[best] -= 1;
+      }
+    }
+    return next;
+  }
+
+  const api = { logSubstance, undoSubstance, subTotals, createInitialState, addChecklistItem, renameChecklistItem, updateChecklistItem, toggleChecklistItem, migrate, adjustCount, addDose, removeDose, DOSES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.DayMarkDomain = api;
 
@@ -139,7 +224,6 @@
   let editMode = false;
   let addMode = false;
   let editingId = null;
-  const doseChoice = { caffeine: 60, weed: 5 };
   let menuOpen = false;
 
   function loadState() {
@@ -616,85 +700,166 @@
     $('#next-week').onclick = () => shiftWeek(1);
   }
 
+  // ---- Substance tab ----
+  const SVG = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+  const SUB_UI = {
+    drinks: {
+      title: 'Drinks', cls: 'c-drinks',
+      icon: SVG('<path d="M6 3h12l-1.2 7.5a4.8 4.8 0 01-9.6 0z"/><path d="M12 15.3v5.2M8.5 21h7"/>'),
+      presets: [
+        { text: '+1 Shot', label: 'Shot', item: 'shots', amount: 1 },
+        { text: '+1 Beer', label: 'Beer', item: 'superLights', amount: 1 },
+        { text: '+1 Cocktail', label: 'Cocktail', item: 'jackAndCoke', amount: 1 }
+      ],
+      custom: { ask: 'How many standard drinks?', def: '1', max: 20, label: 'Drinks', item: 'otherDrinks', unit: 'amount' },
+      stepAdd: { label: 'Drink', item: 'otherDrinks', amount: 1 }
+    },
+    caffeine: {
+      title: 'Caffeine', cls: 'c-caffeine',
+      icon: SVG('<path d="M5 9h11v5a5 5 0 01-5 5h-1a5 5 0 01-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 010 5H16M8 3.5v2M12 3.5v2"/>'),
+      presets: [
+        { text: '+95 mg Coffee', label: 'Coffee', mg: 95 },
+        { text: '+150 mg Energy', label: 'Energy', mg: 150 },
+        { text: '+45 mg Tea', label: 'Tea', mg: 45 }
+      ],
+      custom: { ask: 'Caffeine in mg?', def: '100', max: 1000, label: 'Custom', unit: 'mg' }
+    },
+    nicotine: {
+      title: 'Nicotine', cls: 'c-nicotine',
+      icon: SVG('<path d="M3 15.5h12.5v3H3z"/><path d="M18 15.5h2v3h-2M17 12.5c1-1 1-2 0-3M20.5 12c1-1 1-1.8 0-2.8"/>'),
+      presets: [
+        { text: '+1 Pouch', label: 'Pouch', item: 'zyn', amount: 1 },
+        { text: '+1 Cigarette', label: 'Cigarette', item: 'cigarettes', amount: 1 },
+        { text: '+2 mg', label: 'Pouch 2 mg', item: 'zyn', amount: 1 }
+      ],
+      stepAdd: { label: 'Pouch', item: 'zyn', amount: 1 }
+    },
+    weed: {
+      title: 'Weed', cls: 'c-weed',
+      icon: SVG('<path d="M12 21v-9"/><path d="M12 14.5c-4 0-7-3-7-7 4 0 7 3 7 7zM12 12c0-4 3-7 7-7 0 4-3 7-7 7z"/>'),
+      presets: [
+        { text: '+5 mg Edible', label: 'Edible', mg: 5 },
+        { text: `+1 Session`, label: 'Session', mg: WEED_SESSION_MG }
+      ],
+      custom: { ask: 'THC in mg?', def: '5', max: 200, label: 'Custom', unit: 'mg' },
+      stepAdd: { label: 'Manual', mg: WEED_STEP_MG }
+    }
+  };
+  const SUB_ORDER = ['drinks', 'caffeine', 'nicotine', 'weed'];
+
   function renderSubstance() {
     editMode = false; addMode = false; // the Substance list is fixed; only Personal can be edited
-    const isToday = selectedDate === localDateKey(new Date());
-    const { items, counts } = state.substance;
-    const day = counts[selectedDate] || {};
-    const doses = (state.substance.doses || {})[selectedDate] || {};
-    const mgOf = (kind) => (doses[kind] || []).reduce((a, b) => a + b, 0);
-    const countOf = (g) => items.filter((item) => item.group === g).reduce((sum, item) => sum + (day[item.id] || 0), 0);
-    const when = isToday ? 'today' : 'that day';
-    const row = (item, index, total) => {
-      const name = escapeHtml(item.label);
-      const id = escapeHtml(item.id);
-      const count = day[item.id] || 0;
-      const right = editMode
-        ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === total - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-rename="${id}" aria-label="Rename ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
-        : `<div class="counter-controls"><button data-delta="-1" data-id="${id}" aria-label="Decrease ${name}" ${count === 0 ? 'disabled' : ''}>−</button><output>${count}</output><button data-delta="1" data-id="${id}" aria-label="Increase ${name}">+</button></div>`;
-      return `<div class="hcard"><div class="htext"><span class="hname2">${name}</span><span class="hmeta">${count ? `${count} ${when}` : 'Nothing logged'}</span></div>${right}</div>`;
+    const todayKey = localDateKey(new Date());
+    const isToday = selectedDate === todayKey;
+    const sub = state.substance;
+    const totals = subTotals(sub, selectedDate);
+    const doseList = (kind) => ((((sub.doses || {})[selectedDate]) || {})[kind]) || [];
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = () => {
+      if (isToday) return Date.now();
+      const n = new Date();
+      return new Date(`${selectedDate}T${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`).getTime();
     };
-    const stat = (n, label) => `<div><b>${n}</b><span>${label}</span></div>`;
+    const when = (t) => {
+      if (!isToday) return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const minutes = Math.max(0, Math.floor((Date.now() - t) / 60000));
+      if (minutes < 1) return 'just now';
+      if (minutes < 60) return `${minutes}m ago`;
+      return `${Math.floor(minutes / 60)}h ago`;
+    };
+    const lastEntry = (kind) => { const list = subEntries(sub, selectedDate, kind); return list[list.length - 1]; };
+    const plural = (n, one, many) => (n === 1 ? one : many);
+    const goal = SUBSTANCE_GOALS;
+
+    // --- summary rings ---
+    const rings = [
+      { kind: 'drinks', name: 'Drinks', value: totals.drinks, frac: totals.drinks / goal.drinks, over: totals.drinks > goal.drinks, text: `${totals.drinks} standard ${plural(totals.drinks, 'unit', 'units')}` },
+      { kind: 'nicotine', name: 'Nicotine', value: totals.nicotine, frac: totals.nicotine / goal.nicotine, over: false, text: `${totals.nicotine} ${plural(totals.nicotine, 'unit', 'units')}` },
+      { kind: 'caffeine', name: 'Caffeine', value: totals.caffeine, frac: totals.caffeine / goal.caffeine, over: totals.caffeine > goal.caffeine, text: totals.caffeine ? `${totals.caffeine} / ${goal.caffeine} mg` : '0 mg' },
+      { kind: 'weed', name: 'Weed', value: totals.weed, frac: totals.weed / goal.weed, over: false, text: `${totals.weed} mg` }
+    ].map((r) => {
+      const on = r.value > 0;
+      const pct = Math.min(1, r.frac) * 100;
+      const last = on ? lastEntry(r.kind) : null;
+      const id = `rg-${r.kind}`;
+      return `<div class="rgitem"><div class="rg ${SUB_UI[r.kind].cls} ${on ? 'on' : 'zero'} ${r.over ? 'over' : ''}" role="img" aria-label="${r.name}: ${escapeHtml(r.text)}"><svg viewBox="0 0 64 64"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ra)"/><stop offset="1" style="stop-color:var(--rb)"/></linearGradient></defs><circle class="rg-track" cx="32" cy="32" r="26" fill="none" stroke-width="6"/>${on ? `<circle cx="32" cy="32" r="26" fill="none" stroke="url(#${id})" stroke-width="6" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pct, 1)} 100" transform="rotate(-90 32 32)"/>` : ''}</svg><span class="rgv">${r.value}</span></div>
+        <b class="rgn">${r.name}</b><small class="rgs">${escapeHtml(r.text)}</small>${last ? `<small class="rgl">Last: ${when(last.t)}</small>` : ''}</div>`;
+    }).join('');
+
+    // --- category cards ---
+    const pills = (kind) => {
+      const ui = SUB_UI[kind];
+      return `<div class="qpills">${ui.presets.map((p, i) => `<button class="qpill" data-preset="${kind}:${i}">${escapeHtml(p.text)}</button>`).join('')}${ui.custom ? `<button class="qpill custom" data-custom="${kind}">+Custom</button>` : ''}</div>`;
+    };
+    const stepper = (kind, display) => `<div class="stepper"><button data-step="${kind}:-" aria-label="Remove one ${SUB_UI[kind].title} entry" ${totals[kind] === 0 ? 'disabled' : ''}>−</button><output aria-label="${SUB_UI[kind].title} total">${display}</output><button data-step="${kind}:+" aria-label="Add to ${SUB_UI[kind].title}">+</button></div>`;
+    const note = (kind) => {
+      const list = subEntries(sub, selectedDate, kind);
+      const undo = list.length ? `<button data-undo-sub="${kind}" aria-label="Undo last ${SUB_UI[kind].title} entry">Undo</button>` : '';
+      let text;
+      if (SUB_KINDS[kind].mg) {
+        const shown = list.length ? list.slice(-3).map((e) => `${escapeHtml(e.label)} (${e.mg}mg)`) : doseList(kind).slice(-3).map((mg) => `${mg}mg`);
+        const count = list.length || doseList(kind).length;
+        text = count ? `${count} ${plural(count, 'entry', 'entries')}: ${shown.join(', ')}${count > 3 ? `, +${count - 3} more` : ''}` : 'Nothing logged yet';
+      } else if (list.length) {
+        const last = list[list.length - 1];
+        text = `Last: ${escapeHtml(last.label)} · ${when(last.t)}`;
+      } else {
+        text = totals[kind] ? `${totals[kind]} logged earlier` : 'Nothing logged yet';
+      }
+      return `<div class="sc-note"><span>${text}</span>${undo}</div>`;
+    };
+    const card = (kind, subtitle, control, extra, warn) => `<section class="subcard ${SUB_UI[kind].cls} ${kind === 'caffeine' && totals.caffeine > 0 ? 'active' : ''}" aria-label="${SUB_UI[kind].title}">
+        <div class="sc-head"><span class="hicon" aria-hidden="true">${SUB_UI[kind].icon}</span><div class="sc-title"><h2>${SUB_UI[kind].title}</h2><p class="${warn ? 'warn' : ''}">${subtitle}</p></div>${control}</div>
+        ${extra}${pills(kind)}${note(kind)}</section>`;
+    const capPct = Math.min(100, totals.caffeine / goal.caffeine * 100);
+    const cards = {
+      drinks: card('drinks', `${totals.drinks} ${isToday ? 'today' : 'that day'} · Target: ≤&nbsp;${goal.drinks}`, stepper('drinks', totals.drinks), '', totals.drinks > goal.drinks),
+      caffeine: card('caffeine', `${totals.caffeine} mg / ${goal.caffeine} mg daily cap`, '', `<div class="capbar ${totals.caffeine > goal.caffeine ? 'over' : ''}" role="progressbar" aria-label="Caffeine toward daily cap" aria-valuemin="0" aria-valuemax="${goal.caffeine}" aria-valuenow="${totals.caffeine}"><i style="width:${capPct}%"></i></div>`, totals.caffeine > goal.caffeine),
+      nicotine: card('nicotine', `${totals.nicotine} ${plural(totals.nicotine, 'unit', 'units')} ${isToday ? 'today' : 'that day'}`, stepper('nicotine', totals.nicotine), ''),
+      weed: card('weed', `${totals.weed} mg THC`, stepper('weed', `${totals.weed} mg`), '')
+    };
+
     $('#screen').innerHTML = `
       <div class="screen-head">
         <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
         <div class="titlerow"><h1>Substance</h1><span class="datechip">${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}</span></div>
       </div>
       ${weekStripHtml()}
-      <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Log" : `${formatDate(selectedDate, { weekday: 'long' })}'s Log`}</h2>
-        <div class="sumgrid">${stat(countOf('drinks'), 'Drinks')}${stat(countOf('nicotine'), 'Nicotine')}${stat(mgOf('caffeine') + ' mg', 'Caffeine')}${stat(mgOf('weed') + ' mg', 'Weed')}</div></section>
-      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
-      ${addMode ? `<form id="add-form" class="hform"><input id="new-item" maxlength="40" placeholder="New item…" aria-label="New item" autocomplete="off"><div class="row2"><select id="new-group" class="dose-select" aria-label="Section">${Object.entries(groups).map(([g, t]) => `<option value="${g}">${t}</option>`).join('')}</select></div><div class="actions"><button type="button" class="cancel" id="cancel-add">Cancel</button><button type="submit" class="save">Add item</button></div></form>` : ''}
-      ${Object.entries(groups).map(([g, title]) => {
-        const list = items.filter((item) => item.group === g);
-        return `<section><h2 class="sec-title">${title}</h2>${list.map((item, i) => row(item, i, list.length)).join('') || '<p class="history-empty">Nothing here. Use ⋯ to add an item.</p>'}</section>`;
-      }).join('')}
-      <section><h2 class="sec-title">Dosage Log</h2>${Object.entries(DOSES).map(([kind, cfg]) => {
-        const entries = doses[kind] || [];
-        return `<div class="hcard dosecard"><div class="dose-top"><div class="htext"><span class="hname2">${cfg.label}</span><span class="hmeta">${mgOf(kind)} mg · ${entries.length} logged</span></div>
-          <div class="dose-ctl"><select class="dose-select" data-kind="${kind}" aria-label="${cfg.label} dose">${cfg.options.map((mg) => `<option value="${mg}" ${doseChoice[kind] === mg ? 'selected' : ''}>${mg} mg</option>`).join('')}</select><button class="dose-log" data-log="${kind}">Log</button></div></div>
-          ${entries.length ? `<div class="chips">${entries.map((mg, i) => `<button class="chip" data-undo="${kind}:${i}" aria-label="Remove ${mg} mg ${cfg.label} entry">${mg} mg ✕</button>`).join('')}</div>` : ''}</div>`;
-      }).join('')}</section>
-`;
+      <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Summary" : `${formatDate(selectedDate, { weekday: 'long' })}'s Summary`}</h2><div class="rings">${rings}</div></section>
+      <div class="sublist">${SUB_ORDER.map((kind) => cards[kind]).join('')}</div>`;
 
-    const update = (change) => { const next = copy(state); change(next.substance); commit(next); };
     bindWeekStrip();
-    $('#add-item')?.addEventListener('click', () => { addMode = true; editMode = false; render(); $('#new-item')?.focus(); });
-    $('#done-editing')?.addEventListener('click', () => { editMode = false; render(); });
-    $('#cancel-add')?.addEventListener('click', () => { addMode = false; render(); });
-    if ($('#add-form')) $('#add-form').onsubmit = (event) => {
-      event.preventDefault();
-      const label = $('#new-item').value.trim();
-      const group = $('#new-group').value;
-      if (!label) return $('#new-item').focus();
-      addMode = false;
-      update((sub) => sub.items.push({ id: `sub-${Date.now()}`, label, group }));
-    };
-    document.querySelectorAll('.dose-select').forEach((sel) => sel.onchange = () => { doseChoice[sel.dataset.kind] = Number(sel.value); });
-    document.querySelectorAll('[data-log]').forEach((b) => b.onclick = () => commit(addDose(state, selectedDate, b.dataset.log, doseChoice[b.dataset.log])));
-    document.querySelectorAll('[data-undo]').forEach((b) => b.onclick = () => { const [kind, i] = b.dataset.undo.split(':'); commit(removeDose(state, selectedDate, kind, Number(i))); });
-    document.querySelectorAll('[data-delta]').forEach((button) => button.onclick = () => commit(adjustCount(state, selectedDate, button.dataset.id, Number(button.dataset.delta))));
-    document.querySelectorAll('[data-shift]').forEach((button) => button.onclick = () => update((sub) => {
-      const item = sub.items.find((entry) => entry.id === button.dataset.id);
-      const peers = sub.items.filter((entry) => entry.group === item.group);
-      const other = peers[peers.indexOf(item) + Number(button.dataset.shift)];
-      if (!other) return;
-      const a = sub.items.indexOf(item); const b = sub.items.indexOf(other);
-      [sub.items[a], sub.items[b]] = [other, item];
-    }));
-    document.querySelectorAll('[data-rename]').forEach((button) => button.onclick = () => {
-      const current = items.find((entry) => entry.id === button.dataset.rename);
-      const label = window.prompt('Rename item', current.label);
-      if (label && label.trim()) update((sub) => { sub.items.find((entry) => entry.id === current.id).label = label.trim(); });
+    document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {
+      const [kind, i] = b.dataset.preset.split(':');
+      commit(logSubstance(state, selectedDate, kind, { ...SUB_UI[kind].presets[Number(i)], t: stamp() }));
     });
-    document.querySelectorAll('[data-delete]').forEach((button) => button.onclick = () => {
-      if (!window.confirm('Delete this item? Its saved counts will also be removed.')) return;
-      update((sub) => {
-        sub.items = sub.items.filter((entry) => entry.id !== button.dataset.delete);
-        Object.values(sub.counts).forEach((d) => delete d[button.dataset.delete]);
-      });
+    document.querySelectorAll('[data-custom]').forEach((b) => b.onclick = () => {
+      const kind = b.dataset.custom, cfg = SUB_UI[kind].custom;
+      const raw = window.prompt(cfg.ask, cfg.def);
+      if (raw === null) return;
+      const n = Math.round(Number(String(raw).replace(',', '.')));
+      if (!(n > 0) || n > cfg.max) { window.alert(`Enter a whole number from 1 to ${cfg.max}.`); return; }
+      const entry = cfg.unit === 'mg' ? { label: cfg.label, mg: n } : { label: cfg.label, item: cfg.item, amount: n };
+      commit(logSubstance(state, selectedDate, kind, { ...entry, t: stamp() }));
     });
+    document.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => {
+      const [kind, dir] = b.dataset.step.split(':');
+      if (dir === '+') commit(logSubstance(state, selectedDate, kind, { ...SUB_UI[kind].stepAdd, t: stamp() }));
+      else commit(undoSubstance(state, selectedDate, kind, kind === 'weed' ? WEED_STEP_MG : undefined));
+    });
+    document.querySelectorAll('[data-undo-sub]').forEach((b) => b.onclick = () => commit(undoSubstance(state, selectedDate, b.dataset.undoSub)));
   }
+
+  // Keep the bottom scroll padding equal to the floating tab bar's real height.
+  (function trackNavHeight() {
+    const nav = document.querySelector('.bottom-nav');
+    if (!nav) return;
+    const apply = () => document.documentElement.style.setProperty('--nav-h', `${nav.offsetHeight}px`);
+    apply();
+    window.addEventListener('resize', apply);
+    window.addEventListener('orientationchange', apply);
+    if (window.ResizeObserver) new ResizeObserver(apply).observe(nav);
+  })();
 
   // If the app stays open past midnight, move "today" forward.
   let knownToday = selectedDate;

@@ -12,9 +12,9 @@
   const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
   const svg = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 
-  const RANGES = ['7D', '30D', 'Year'];
-  const VS = { '7D': 'vs last week', '30D': 'vs prior 30 days', Year: 'vs last year' };
-  const LABEL = { '7D': '7 Days', '30D': '30 Days', Year: 'This Year' };
+  const RANGES = ['7D', 'Month', 'Year'];
+  const VS = { '7D': 'vs last week', Month: 'vs last month', Year: 'vs last year' };
+  const LABEL = { '7D': '7 Days', Month: 'This Month', Year: 'This Year' };
   const CARDS = { consistency: 'Consistency Score', caffeine: 'Caffeine', drinks: 'Drinks', nicotine: 'Nicotine', weed: 'Weed' };
   const DEFAULT_ORDER = ['consistency', 'caffeine', 'drinks', 'nicotine', 'weed'];
   const SUBS = {
@@ -32,7 +32,13 @@
     const y = today.getFullYear();
     const span = (start, n) => Array.from({ length: n }, (_, i) => addDays(start, i));
     if (r === '7D') return { days: span(addDays(today, -6), 7), prev: span(addDays(today, -13), 7) };
-    if (r === '30D') return { days: span(addDays(today, -29), 30), prev: span(addDays(today, -59), 30) };
+    if (r === 'Month') {
+      const start = noon(y, today.getMonth(), 1);
+      const daysInMonth = new Date(y, today.getMonth() + 1, 0).getDate();
+      const prevStart = noon(y, today.getMonth() - 1, 1);
+      const prevDays = new Date(y, today.getMonth(), 0).getDate();
+      return { days: span(start, daysInMonth), prev: span(prevStart, prevDays) };
+    }
     const len = (yy) => (new Date(yy, 1, 29).getMonth() === 1 ? 366 : 365);
     return { days: span(noon(y, 0, 1), len(y)), prev: span(noon(y - 1, 0, 1), len(y - 1)) };
   }
@@ -89,10 +95,14 @@
     const st = streaks(l);
     const months = range === 'Year';
     const cols = months ? 12 : c.p.days.length;
-    const shape = range === '7D' ? { gap: '8px', h: '22px' } : range === '30D' ? { gap: '2px', h: '16px' } : { gap: '5px', h: '22px' };
+    const shape = range === '7D' ? { gap: '8px', h: '22px' } : range === 'Month' ? { gap: '2px', h: '16px' } : { gap: '5px', h: '22px' };
+    const monthLabel = (d, i, days) => {
+      const day = d.getDate();
+      return (day === 1 || day % 5 === 0 || i === days.length - 1) ? String(day) : '';
+    };
     const labels = months
       ? Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'narrow' }))
-      : c.p.days.map((d, i) => (range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : (i % 5 === 0 ? d.getDate() : '')));
+      : c.p.days.map((d, i) => (range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : monthLabel(d, i, c.p.days)));
     const rows = l.items.map((item) => {
       const start = item.created && item.created > (c.first || '') ? item.created : c.first;
       const eligible = (d) => c.first && key(d) >= start && key(d) <= c.todayKey;
@@ -156,7 +166,10 @@
       });
     } else {
       bars = c.p.days.map((d, i) => ({
-        label: range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'short' }) : (i % 5 === 0 ? String(d.getDate()) : ''),
+        label: range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'short' }) : (() => {
+          const day = d.getDate();
+          return day === 1 || day % 5 === 0 || i === c.p.days.length - 1 ? String(day) : '';
+        })(),
         value: key(d) <= c.todayKey ? valueOn(key(d)) : null
       }));
     }
@@ -165,28 +178,20 @@
     const top = Math.max(1, ...numbers, target || 0);
     const step = Math.max(niceStep(top), top <= 8 ? 1 : 0) || 1;
     const max = Math.max(step * 2, Math.ceil(top / step) * step);
-    const X0 = 34, W = 298, Y0 = 22, H = 104, slot = W / bars.length, bw = Math.min(26, slot * 0.62);
+    const X0 = 34, W = 298, Y0 = 16, H = 110, slot = W / bars.length, bw = Math.min(26, slot * 0.62);
     const yv = (v) => Y0 + H - v / max * H;
-    const num = (v) => (kind === 'caffeine' ? whole(v) : fmt(v));
-    const peak = Math.max(...numbers, 0);
     let out = `<defs><linearGradient id="gb-${kind}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sub-${tk}-a)"/><stop offset="1" style="stop-color:var(--sub-${tk}-b)"/></linearGradient></defs>`;
     for (let v = 0; v <= max; v += step) out += `<line class="gl" x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}"/><text class="ax" x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
-    const valueLabels = [];
     bars.forEach((b, i) => {
       const cx = X0 + i * slot + slot / 2;
       if (b.value !== null && b.value > 0) out += `<rect style="fill:url(#gb-${kind})" x="${cx - bw / 2}" y="${yv(b.value)}" width="${bw}" height="${b.value / max * H}" rx="${Math.min(5, bw / 2)}"/>`;
-      const showValue = !empty && b.value !== null && (range !== '30D' || (b.value === peak && peak > 0));
-      if (showValue) valueLabels.push({ x: cx, y: Math.max(10, yv(b.value) - 5), text: num(b.value), zero: b.value === 0 });
       if (b.label !== '') out += `<text class="ax" x="${cx}" y="${Y0 + H + 16}" text-anchor="middle">${b.label}</text>`;
     });
-    valueLabels.forEach((v) => { out += `<text class="vl ${v.zero ? 'z' : ''}" x="${v.x}" y="${v.y}">${v.text}</text>`; });
     if (target) {
-      // the dashed line always shows; its tag sits at the right end, the left end, or only in the legend, whichever is clear of the bar numbers
-      const ty = yv(target), tw = targetText.length * 5.8 + 8;
-      const hits = (x0, x1) => valueLabels.some((v) => v.x + v.text.length * 3.4 + 2 > x0 && v.x - v.text.length * 3.4 - 2 < x1 && v.y - 11 < ty + 3 && v.y + 3 > ty - 17);
+      const ty = yv(target);
       out += `<line class="tline" x1="${X0}" x2="${X0 + W}" y1="${ty}" y2="${ty}"/>`;
-      if (!hits(X0 + W - tw, X0 + W)) out += `<text class="tl" x="${X0 + W}" y="${ty - 5}" text-anchor="end">${targetText}</text>`;
-      else if (!hits(X0 + 4, X0 + 4 + tw)) out += `<text class="tl" x="${X0 + 4}" y="${ty - 5}" text-anchor="start">${targetText}</text>`;
+      if (ty - 5 > Y0) out += `<text class="tl" x="${X0 + W}" y="${ty - 5}" text-anchor="end">${targetText}</text>`;
+      else out += `<text class="tl" x="${X0 + 4}" y="${ty + 12}" text-anchor="start">${targetText}</text>`;
     }
     if (empty) out += `<text class="empty-note" x="${X0 + W / 2}" y="${Y0 + H / 2 + 4}">Nothing logged in this period</text>`;
 

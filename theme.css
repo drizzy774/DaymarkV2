@@ -45,8 +45,7 @@
   --tone-blue:#7aa7ff;--tone-orange:#ff9f7a;--tone-teal:#4fd8c8;--tone-gold:#f2c36b;--tone-violet:#b79cff;--tone-pink:#f58ac0;--tone-green:#4ade80;
 
   /* charts and heatmap */
-  --chart-text:#a6afd3;--chart-grid:rgba(255,255,255,.10);
-  --chart-habits-a:#60a5fa;--chart-habits-b:#6d4de0;--chart-substance:#fbbf24;
+  --chart-text:#a6afd3;--chart-grid:rgba(255,255,255,.10);--target-line:rgba(255,255,255,.72);
   --heat-0:rgba(255,255,255,.08);--heat-1:rgba(96,165,250,.30);--heat-2:rgba(96,165,250,.50);--heat-3:rgba(109,120,240,.75);--heat-4:#7d6cf0;--heat-na:rgba(255,255,255,.04);
 
   /* tab bar and scroll clearance (app.js keeps --nav-h equal to the real bar height) */
@@ -201,12 +200,16 @@ h1{font:700 40px/1.05 var(--sans);letter-spacing:-.02em;margin:8px 0 0;color:#ff
 .hm-cell.l1{background:var(--heat-1)}.hm-cell.l2{background:var(--heat-2)}.hm-cell.l3{background:var(--heat-3)}.hm-cell.l4{background:var(--heat-4);box-shadow:0 0 8px var(--btn-glow)}.hm-cell.na{background:var(--heat-na)}
 .hm-label{font-size:10.5px;color:var(--faint);text-align:center;white-space:nowrap}
 .hm-legend{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:11px;color:var(--faint);margin-top:8px}.hm-legend i{width:12px;height:12px;border-radius:4px;display:block}
-.corr{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border-soft)}.corr:first-of-type{border-top:0}
-.corr-text{flex:1;min-width:0}.corr-text b{display:block;font-size:14.5px;color:#fff}.corr-text small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
-.corr-bars{display:grid;gap:3px;margin-top:6px}.corr-bars i{display:block;height:5px;border-radius:var(--radius-pill)}.corr-bars .a{background:var(--chart-habits-a)}.corr-bars .b{background:var(--chart-substance)}
-.corr-chip{flex:none;font-size:13px;font-weight:700;border-radius:var(--radius-pill);padding:5px 11px;background:var(--glass-chip);color:var(--muted)}.corr-chip.good{color:var(--good)}.corr-chip.bad{color:var(--bad)}
-.note-foot{font-size:11.5px;color:var(--faint);margin:6px 0 0}
-.ax{fill:var(--chart-text);font-size:11px}.gl{stroke:var(--chart-grid)}.bar-habits{fill:url(#bh)}.line-sub{fill:none;stroke:var(--chart-substance);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.dot-sub{fill:var(--chart-substance)}
+.ax{fill:var(--chart-text);font-size:11px}.gl{stroke:var(--chart-grid)}
+.chart-card{padding:6px 16px 14px}.chart-card h3{margin:0}
+.chart-toggle{width:100%;display:flex;align-items:center;gap:12px;border:0;background:none;text-align:left;padding:10px 0;cursor:pointer;color:inherit}
+.ct-text{flex:1;min-width:0}.ct-text b{display:block;font-size:17px;color:#fff}.ct-text small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;font-weight:400}
+.chev{width:20px;height:20px;flex:none;color:var(--muted);transition:transform .2s}.chev svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.chart-toggle[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.chart-body[hidden]{display:none}.chart-body{padding-top:2px}
+.vl{fill:#fff;font-size:10.5px;font-weight:600;text-anchor:middle}.vl.z{fill:var(--faint);font-weight:500}
+.tline{stroke:var(--target-line);stroke-width:1.5;stroke-dasharray:5 4}.tl{fill:var(--target-line);font-size:10.5px;font-weight:600;paint-order:stroke;stroke:var(--page);stroke-width:3px;stroke-linejoin:round}
+.empty-note{fill:var(--muted);font-size:12px;text-anchor:middle}
+.legend .dash{display:inline-block;width:16px;height:0;border-top:2px dashed var(--target-line);background:none;border-radius:0;margin-right:6px;vertical-align:middle}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:6px}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .brk{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:12px 0;border-top:1px solid var(--border-soft)}.brk:first-of-type{border-top:0}
 .brk-name b{display:block;font-size:15px;color:#fff}.brk-name small{color:var(--muted);font-size:12.5px}.brk-name small,.brk-name .delta{display:block}

@@ -5,9 +5,7 @@
     goals: { drinks: 2, nicotine: 10, caffeine: 400, weed: 30 },
     weedStepMg: 5,         // the weed − / + buttons move by this many mg
     weedSessionMg: 10,     // what "+1 Session" counts as, in mg THC
-    caffeineHighMg: 300,   // a "high caffeine" day in Correlation Insights
     timerStepMin: 15,      // the "+15m" button on timed habits
-    minDaysToCompare: 2,   // days needed on each side before a correlation is shown
     routineNames: ['Morning Routine', 'Afternoon Routine', 'Evening Routine'] // suggestions when adding a habit
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = config;

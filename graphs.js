@@ -1,4 +1,4 @@
-// Day Mark Data tab: Consistency Score, Correlation Insights, Weekly Trends, Substance Breakdown.
+// Day Mark Data tab: Consistency Score, then one bar chart card each for Caffeine, Drinks, Nicotine and Weed.
 // Use: DayMarkGraphs.render(element, state, { onChange(prefs), look(item) })
 // Every color comes from theme.css (classes and CSS variables); every threshold comes from config.js.
 (function (root) {
@@ -15,8 +15,8 @@
   const RANGES = ['7D', '30D', 'Year'];
   const VS = { '7D': 'vs last week', '30D': 'vs prior 30 days', Year: 'vs last year' };
   const LABEL = { '7D': '7 Days', '30D': '30 Days', Year: 'This Year' };
-  const CARDS = { consistency: 'Consistency Score', correlation: 'Correlation Insights', trends: 'Weekly Trends', breakdown: 'Substance Breakdown' };
-  const DEFAULT_ORDER = ['consistency', 'correlation', 'trends', 'breakdown'];
+  const CARDS = { consistency: 'Consistency Score', caffeine: 'Caffeine', drinks: 'Drinks', nicotine: 'Nicotine', weed: 'Weed' };
+  const DEFAULT_ORDER = ['consistency', 'caffeine', 'drinks', 'nicotine', 'weed'];
   const SUBS = {
     drinks: { name: 'Drinks', unit: 'drinks', cls: 'c-drinks', tone: 'blue', icon: svg('<path d="M6 3h12l-1.2 7.5a4.8 4.8 0 01-9.6 0z"/><path d="M12 15.3v5.2M8.5 21h7"/>') },
     nicotine: { name: 'Nicotine', unit: 'units', cls: 'c-nicotine', tone: 'violet', icon: svg('<path d="M3 15.5h12.5v3H3z"/><path d="M18 15.5h2v3h-2M17 12.5c1-1 1-2 0-3M20.5 12c1-1 1-1.8 0-2.8"/>') },
@@ -120,102 +120,93 @@
         <div class="cs-meta"><span>🔥 Current <b>${st.current} ${st.current === 1 ? 'day' : 'days'}</b></span><span>Peak <b>${st.best} ${st.best === 1 ? 'day' : 'days'}</b></span></div></div>${body}</section>`;
   }
 
-  // ----- Correlation Insights -----
-  function correlation(state, c) {
-    const high = CFG.caffeineHighMg;
-    const rules = [
-      { kind: 'drinks', test: (t) => t.drinks >= 1, on: 'drink days', off: 'zero-drink days', title: 'Drinks' },
-      { kind: 'nicotine', test: (t) => t.nicotine >= 1, on: 'nicotine days', off: 'nicotine-free days', title: 'Nicotine' },
-      { kind: 'caffeine', test: (t) => t.caffeine >= high, on: `${high}+ mg days`, off: 'lower-caffeine days', title: `Caffeine ${high}+ mg` },
-      { kind: 'weed', test: (t) => t.weed >= 1, on: 'weed days', off: 'weed-free days', title: 'Weed' }
-    ];
-    const days = c.cur.map((d) => ({ h: pct(c.list, key(d)), t: subDay(state, key(d)) }));
-    const rows = rules.map((r) => {
-      const withDays = days.filter((d) => r.test(d.t)).map((d) => d.h);
-      const without = days.filter((d) => !r.test(d.t)).map((d) => d.h);
-      const s = SUBS[r.kind];
-      const icon = `<span class="hicon sm tone-${s.tone}">${s.icon}</span>`;
-      if (withDays.length < CFG.minDaysToCompare || without.length < CFG.minDaysToCompare) {
-        return `<div class="corr">${icon}<div class="corr-text"><b>${r.title}</b><small>Not enough ${withDays.length < CFG.minDaysToCompare ? r.on : r.off} to compare yet</small></div><span class="corr-chip">—</span></div>`;
-      }
-      const a = mean(without), b = mean(withDays), diff = Math.round(a - b);
-      const cls = Math.abs(diff) < 3 ? '' : diff > 0 ? 'good' : 'bad';
-      return `<div class="corr">${icon}<div class="corr-text"><b>${r.title}</b><small>Habits ${Math.round(a)}% on ${r.off} vs ${Math.round(b)}% on ${r.on}</small>
-        <div class="corr-bars" aria-hidden="true"><i class="a" style="width:${Math.max(3, a)}%"></i><i class="b" style="width:${Math.max(3, b)}%"></i></div></div>
-        <span class="corr-chip ${cls}">${diff > 0 ? '+' : ''}${diff} pts</span></div>`;
-    }).join('');
-    return `<section class="glass" aria-label="Correlation Insights">${head('Correlation Insights', 'Habits vs. Substances')}${rows}
-      <p class="note-foot">Days with nothing logged count as substance-free. These are patterns in your numbers, not proof of cause.</p></section>`;
-  }
+  // ----- Substance charts: one vertical bar chart card per substance -----
+  const CHART_TOKEN = { caffeine: 'caf', drinks: 'drinks', nicotine: 'nic', weed: 'weed' };
+  const niceStep = (top) => [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find((s) => top / s <= 4) || 10000;
+  const whole = (n) => Math.round(n).toLocaleString();
+  const CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+  const weedSessions = (state, k) => ((((state.substance.doses || {})[k]) || {}).weed || []).length;
 
-  // ----- Weekly Trends -----
-  function trends(state, c) {
+  function chartCard(kind, state, c, collapsed) {
+    const s = SUBS[kind], tk = CHART_TOKEN[kind];
     const goals = CFG.goals;
-    const by = Array.from({ length: 7 }, () => ({ h: [], s: [] }));
-    c.cur.forEach((d) => {
-      const i = (d.getDay() + 6) % 7, t = subDay(state, key(d));
-      by[i].h.push(pct(c.list, key(d)));
-      by[i].s.push(Math.min(100, Math.max(t.drinks / goals.drinks, t.nicotine / goals.nicotine, t.caffeine / goals.caffeine, t.weed / goals.weed) * 100));
-    });
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const X0 = 34, W = 296, Y0 = 10, H = 150, slot = W / 7, bw = 20, yv = (v) => Y0 + H - v / 100 * H;
-    let out = '<defs><linearGradient id="bh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--chart-habits-a)"/><stop offset="1" style="stop-color:var(--chart-habits-b)"/></linearGradient></defs>';
-    [0, 25, 50, 75, 100].forEach((v) => { out += `<line class="gl" x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}"/><text class="ax" x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end">${v}%</text>`; });
-    const pts = [];
-    by.forEach((b, i) => {
-      const cx = X0 + i * slot + slot / 2;
-      const h = mean(b.h), s = mean(b.s);
-      if (h !== null && h > 0) out += `<rect class="bar-habits" x="${cx - bw / 2}" y="${yv(h)}" width="${bw}" height="${h / 100 * H}" rx="4"/>`;
-      if (s !== null) pts.push([cx, yv(s)]);
-      out += `<text class="ax" x="${cx}" y="${Y0 + H + 18}" text-anchor="middle">${days[i]}</text>`;
-    });
-    if (pts.length > 1) out += `<polyline class="line-sub" points="${pts.map((p) => p.join(',')).join(' ')}"/>`;
-    pts.forEach(([x, y]) => { out += `<circle class="dot-sub" cx="${x}" cy="${y}" r="3.5"/>`; });
-    const sub = range === '7D' ? 'This week, Mon to Sun' : `Average by weekday, ${LABEL[range].toLowerCase()}`;
-    return `<section class="glass" aria-label="Weekly Trends">${head('Weekly Trends', sub)}
-      <svg viewBox="0 0 340 190" width="100%" role="img" aria-label="Habits completed and substance level by weekday">${out}</svg>
-      <div class="legend"><span><i style="background:var(--chart-habits-a)"></i>Habits completed</span><span><i style="background:var(--chart-substance)"></i>Substance level</span></div>
-      <p class="note-foot">Substance level is your highest category compared with its daily reference.</p></section>`;
-  }
+    const valueOn = (k) => subDay(state, k)[kind];
+    const target = kind === 'caffeine' ? goals.caffeine : kind === 'drinks' ? goals.drinks : null;
+    const targetText = kind === 'caffeine' ? `${goals.caffeine} mg Target` : `Target ≤ ${goals.drinks}`;
+    const live = c.cur.map((d) => valueOn(key(d)));
+    const total = live.reduce((a, b) => a + b, 0);
+    const avg = mean(live);
 
-  // ----- Substance Breakdown -----
-  function breakdown(state, c) {
-    const rows = SUB_ORDER.map((kind) => {
-      const s = SUBS[kind];
-      const vals = c.cur.map((d) => subDay(state, key(d))[kind]);
-      const avg = mean(vals);
-      const prevAvg = c.prv.length ? mean(c.prv.map((d) => subDay(state, key(d))[kind])) : null;
-      let delta = '<span class="delta">No earlier data</span>';
-      if (avg !== null && prevAvg) {
-        const ch = Math.round(Math.abs(avg - prevAvg) / prevAvg * 100);
-        delta = ch === 0 ? '<span class="delta">Same as before</span>' : `<span class="delta ${avg < prevAvg ? 'good' : 'bad'}">${avg < prevAvg ? '↓' : '↑'} ${ch}% ${VS[range]}</span>`;
-      }
-      // clean streak: consecutive days with none, counting back from today
-      let clean = 0;
-      for (let d = new Date(c.today); c.first && key(d) >= c.first && clean < 3650; d = addDays(d, -1)) { if (subDay(state, key(d))[kind] > 0) break; clean += 1; }
-      const cleanDays = vals.filter((v) => v === 0).length;
-      // sparkline: one bar per day (per month for the year view)
-      let bars;
-      if (range === 'Year') {
-        bars = Array.from({ length: 12 }, (_, m) => { const ds = c.cur.filter((d) => d.getMonth() === m); return ds.length ? mean(ds.map((d) => subDay(state, key(d))[kind])) : 0; });
-      } else {
-        bars = c.p.days.map((d) => (key(d) <= c.todayKey ? subDay(state, key(d))[kind] : 0));
-      }
-      const top = Math.max(...bars, 0);
-      const spark = bars.map((v) => `<i class="${v ? '' : 'z'}" style="height:${top ? Math.max(8, v / top * 100) : 8}%"></i>`).join('');
-      return `<div class="brk ${s.cls}"><span class="hicon sm tone-${s.tone}">${s.icon}</span>
-        <div class="brk-name"><b>${s.name}</b><small>${avg === null ? '—' : `${fmt(avg)} ${s.unit}/day`}</small>${delta}</div>
-        <span class="brk-clean ${clean > 0 ? 'on' : ''}">${clean > 0 ? `${clean} clean ${clean === 1 ? 'day' : 'days'}` : 'Not clean today'}</span>
-        <div class="brk-spark" role="img" aria-label="${s.name} per day">${spark}</div>
-        <small class="delta" style="grid-column:3;text-align:right">${cleanDays} clean in ${LABEL[range].toLowerCase()}</small></div>`;
-    }).join('');
-    return `<section class="glass" aria-label="Substance Breakdown">${head('Substance Breakdown', `Daily averages, ${LABEL[range].toLowerCase()}`)}${rows}</section>`;
+    // header text
+    const title = kind === 'caffeine' ? (range === '7D' ? 'Weekly Caffeine Intake' : `Caffeine Intake · ${LABEL[range]}`) : kind === 'drinks' ? 'Drinks (Alcohol)' : s.name;
+    let summary = 'No data yet';
+    if (avg !== null) {
+      if (kind === 'caffeine') summary = `Avg: ${whole(avg)}\u00a0mg/day · ${range === '7D' ? 'Weekly ' : ''}Total: ${whole(total)}\u00a0mg`;
+      else if (kind === 'drinks') summary = `${live.filter((v) => v === 0).length} of ${live.length} Dry Days`;
+      else if (kind === 'nicotine') summary = `Avg: ${fmt(avg)} units/day · Total: ${whole(total)}`;
+      else { const n = c.cur.reduce((sum, d) => sum + weedSessions(state, key(d)), 0); summary = `${whole(total)}\u00a0mg THC · ${n} ${n === 1 ? 'session' : 'sessions'}`; }
+    }
+
+    // bars
+    let bars;
+    if (range === 'Year') {
+      bars = Array.from({ length: 12 }, (_, m) => {
+        const ds = c.cur.filter((d) => d.getMonth() === m);
+        return { label: new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'short' }), value: ds.length ? mean(ds.map((d) => valueOn(key(d)))) : null };
+      });
+    } else {
+      bars = c.p.days.map((d, i) => ({
+        label: range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'short' }) : (i % 5 === 0 ? String(d.getDate()) : ''),
+        value: key(d) <= c.todayKey ? valueOn(key(d)) : null
+      }));
+    }
+    const numbers = bars.map((b) => b.value).filter((v) => v !== null);
+    const empty = !numbers.some((v) => v > 0);
+    const top = Math.max(1, ...numbers, target || 0);
+    const step = Math.max(niceStep(top), top <= 8 ? 1 : 0) || 1;
+    const max = Math.max(step * 2, Math.ceil(top / step) * step);
+    const X0 = 34, W = 298, Y0 = 22, H = 104, slot = W / bars.length, bw = Math.min(26, slot * 0.62);
+    const yv = (v) => Y0 + H - v / max * H;
+    const num = (v) => (kind === 'caffeine' ? whole(v) : fmt(v));
+    const peak = Math.max(...numbers, 0);
+    let out = `<defs><linearGradient id="gb-${kind}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sub-${tk}-a)"/><stop offset="1" style="stop-color:var(--sub-${tk}-b)"/></linearGradient></defs>`;
+    for (let v = 0; v <= max; v += step) out += `<line class="gl" x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}"/><text class="ax" x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
+    const valueLabels = [];
+    bars.forEach((b, i) => {
+      const cx = X0 + i * slot + slot / 2;
+      if (b.value !== null && b.value > 0) out += `<rect style="fill:url(#gb-${kind})" x="${cx - bw / 2}" y="${yv(b.value)}" width="${bw}" height="${b.value / max * H}" rx="${Math.min(5, bw / 2)}"/>`;
+      const showValue = !empty && b.value !== null && (range !== '30D' || (b.value === peak && peak > 0));
+      if (showValue) valueLabels.push({ x: cx, y: Math.max(10, yv(b.value) - 5), text: num(b.value), zero: b.value === 0 });
+      if (b.label !== '') out += `<text class="ax" x="${cx}" y="${Y0 + H + 16}" text-anchor="middle">${b.label}</text>`;
+    });
+    valueLabels.forEach((v) => { out += `<text class="vl ${v.zero ? 'z' : ''}" x="${v.x}" y="${v.y}">${v.text}</text>`; });
+    if (target) {
+      // the dashed line always shows; its tag sits at the right end, the left end, or only in the legend, whichever is clear of the bar numbers
+      const ty = yv(target), tw = targetText.length * 5.8 + 8;
+      const hits = (x0, x1) => valueLabels.some((v) => v.x + v.text.length * 3.4 + 2 > x0 && v.x - v.text.length * 3.4 - 2 < x1 && v.y - 11 < ty + 3 && v.y + 3 > ty - 17);
+      out += `<line class="tline" x1="${X0}" x2="${X0 + W}" y1="${ty}" y2="${ty}"/>`;
+      if (!hits(X0 + W - tw, X0 + W)) out += `<text class="tl" x="${X0 + W}" y="${ty - 5}" text-anchor="end">${targetText}</text>`;
+      else if (!hits(X0 + 4, X0 + 4 + tw)) out += `<text class="tl" x="${X0 + 4}" y="${ty - 5}" text-anchor="start">${targetText}</text>`;
+    }
+    if (empty) out += `<text class="empty-note" x="${X0 + W / 2}" y="${Y0 + H / 2 + 4}">Nothing logged in this period</text>`;
+
+    const legendName = { caffeine: 'Caffeine (mg)', drinks: 'Drinks (standard units)', nicotine: 'Nicotine (units)', weed: 'Weed (mg THC)' }[kind];
+    const unitNote = range === 'Year' ? ' · per-day average each month' : '';
+    return `<section class="glass chart-card" aria-label="${esc(title)}">
+      <h3 class="ctitle"><button class="chart-toggle" data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-text"><b>${esc(title)}</b><small>${esc(summary)}</small></span><span class="chev" aria-hidden="true">${CHEV}</span></button></h3>
+      <div class="chart-body" id="chart-${kind}" ${collapsed ? 'hidden' : ''}>
+        <svg viewBox="0 0 340 160" width="100%" role="img" aria-label="${esc(title)} bar chart. ${esc(summary)}">${out}</svg>
+        <div class="legend"><span><i style="background:var(--sub-${tk}-a)"></i>${legendName}${unitNote}</span>${target ? `<span><i class="dash"></i>${targetText}</span>` : ''}</div>
+      </div></section>`;
   }
 
   // ----- preferences, customize screen, render -----
   function prefsOf(state) {
-    const saved = Array.isArray((state.dataPrefs || {}).cards) ? state.dataPrefs.cards.filter((k, i, a) => CARDS[k] && a.indexOf(k) === i) : [];
-    return { cards: [...saved, ...DEFAULT_ORDER.filter((k) => !saved.includes(k))] };
+    const p = state.dataPrefs || {};
+    const saved = Array.isArray(p.cards) ? p.cards.filter((k, i, arr) => CARDS[k] && arr.indexOf(k) === i) : [];
+    const collapsed = {};
+    Object.keys(p.collapsed || {}).forEach((k) => { if (CARDS[k] && p.collapsed[k]) collapsed[k] = true; });
+    return { cards: [...saved, ...DEFAULT_ORDER.filter((k) => !saved.includes(k))], collapsed };
   }
 
   function customizeHtml(prefs) {
@@ -235,12 +226,18 @@
     }
     const c = build(state);
     const look = opts && opts.look;
-    const pieces = { consistency: consistency(state, c, look), correlation: correlation(state, c), trends: trends(state, c), breakdown: breakdown(state, c) };
+    const pieces = { consistency: consistency(state, c, look) };
+    ['caffeine', 'drinks', 'nicotine', 'weed'].forEach((kind) => { pieces[kind] = chartCard(kind, state, c, !!prefs.collapsed[kind]); });
     const chip = `${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(c.today)}`;
     el.innerHTML = `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> INSIGHTS</div><div class="titlerow"><h1>Data</h1><span class="datechip">Today · ${chip}</span></div></div>
       <div class="seg" role="group" aria-label="Time range">${RANGES.map((r) => `<button data-range="${r}" aria-pressed="${r === range}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div>
       ${prefs.cards.map((id) => pieces[id]).join('')}`;
     el.querySelectorAll('[data-range]').forEach((b) => b.onclick = () => { range = b.dataset.range; render(el, state, opts); });
+    el.querySelectorAll('[data-collapse]').forEach((b) => b.onclick = () => {
+      const p = prefsOf(state), id = b.dataset.collapse;
+      if (p.collapsed[id]) delete p.collapsed[id]; else p.collapsed[id] = true;
+      save(p);
+    });
   }
 
   root.DayMarkGraphs = { render, streaks, setEditing: (v) => { editing = !!v; }, isEditing: () => editing };

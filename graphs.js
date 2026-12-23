@@ -58,6 +58,37 @@
     return { current, best: Math.max(best, current) };
   }
 
+  function habitChoices(state) {
+    return ['personal', 'workout'].flatMap((listKey) => {
+      const list = state.lists[listKey];
+      return (list.items || []).map((item) => ({ key: `${listKey}:${item.id}`, listKey, list, item }));
+    });
+  }
+
+  function habitStreak(list, id, todayKey) {
+    const has = (date) => (list.completions[date] || []).includes(id);
+    let day = has(todayKey) ? todayKey : key(addDays(new Date(`${todayKey}T12:00:00`), -1));
+    let count = 0;
+    while (has(day) && count < 3650) { count += 1; day = key(addDays(new Date(`${day}T12:00:00`), -1)); }
+    return count;
+  }
+
+  function streakSlots(state, slots, look, todayKey) {
+    const choices = habitChoices(state);
+    return `<div class="habit-streak-slots" aria-label="Featured habit streaks">${slots.map((slot, index) => {
+      const choice = choices.find((entry) => entry.key === slot);
+      const item = choice && choice.item;
+      const lk = item ? (look ? look(item) : { tone: 'blue', inner: `<b>${esc(item.label.trim().charAt(0).toUpperCase())}</b>` }) : { tone: 'blue', inner: '<span>+</span>' };
+      const name = item ? esc(item.label) : 'Choose a habit';
+      const count = choice ? habitStreak(choice.list, item.id, todayKey) : 0;
+      const options = ['personal', 'workout'].map((listKey) => {
+        const group = choices.filter((entry) => entry.listKey === listKey);
+        return group.length ? `<optgroup label="${listKey === 'personal' ? 'Personal' : 'Workout'}">${group.map((entry) => `<option value="${esc(entry.key)}" ${entry.key === slot ? 'selected' : ''}>${esc(entry.item.label)}</option>`).join('')}</optgroup>` : '';
+      }).join('');
+      return `<article class="habit-streak-slot"><div class="hicon xs tone-${lk.tone}" aria-hidden="true">${lk.inner}</div><div class="habit-streak-copy"><b title="${name}">${name}</b><span>${count}d streak</span></div><label class="habit-streak-picker"><span aria-hidden="true">✎</span><select data-streak-slot="${index}" aria-label="Choose habit for streak slot ${index + 1}"><option value="" ${slot ? '' : 'selected'}>No habit selected</option>${options}</select></label></article>`;
+    }).join('')}</div>`;
+  }
+
   function firstTracked(state) {
     const l = state.lists.personal;
     const keys = [...Object.keys(l.completions), ...Object.keys(l.totals || {}), ...Object.keys(state.substance.counts || {}), ...Object.keys(state.substance.doses || {})];
@@ -88,7 +119,7 @@
   };
 
   // ----- Consistency Score -----
-  function consistency(state, c, look) {
+  function consistency(state, c, look, habitSlots) {
     const l = c.list;
     const score = mean(c.cur.map((d) => pct(l, key(d))));
     const before = mean(c.prv.map((d) => pct(l, key(d))));
@@ -127,7 +158,7 @@
       : '<p class="muted">Add habits on the Personal tab and they will show up here.</p>';
     return `<section class="glass" aria-label="Consistency Score">${head('Consistency Score', LABEL[range], deltaHtml(score, before, '%', false))}
       <div class="cs-row"><div class="cs-score">${score === null ? '—' : Math.round(score) + '%'}</div>
-        <div class="cs-meta"><span>🔥 Current <b>${st.current} ${st.current === 1 ? 'day' : 'days'}</b></span><span>Peak <b>${st.best} ${st.best === 1 ? 'day' : 'days'}</b></span></div></div>${body}</section>`;
+        <div class="cs-meta"><span>🔥 Current <b>${st.current} ${st.current === 1 ? 'day' : 'days'}</b></span><span>Peak <b>${st.best} ${st.best === 1 ? 'day' : 'days'}</b></span></div></div>${streakSlots(state, habitSlots, look, c.todayKey)}${body}</section>`;
   }
 
   // ----- Substance charts: one vertical bar chart card per substance -----
@@ -152,7 +183,7 @@
     let summary = 'No data yet';
     if (avg !== null) {
       if (kind === 'caffeine') summary = `Avg: ${whole(avg)}\u00a0mg/day · ${range === '7D' ? 'Weekly ' : ''}Total: ${whole(total)}\u00a0mg`;
-      else if (kind === 'drinks') summary = `${live.filter((v) => v === 0).length} of ${live.length} Dry Days`;
+      else if (kind === 'drinks') summary = `${live.filter((v) => v === 0).length} of ${live.length} Dry Days · Avg: ${fmt(avg)}/day`;
       else if (kind === 'nicotine') summary = `Avg: ${fmt(avg)} units/day · Total: ${whole(total)}`;
       else { const n = c.cur.reduce((sum, d) => sum + weedSessions(state, key(d)), 0); summary = `${whole(total)}\u00a0mg THC · ${n} ${n === 1 ? 'session' : 'sessions'}`; }
     }
@@ -178,7 +209,7 @@
     const top = Math.max(1, ...numbers, target || 0);
     const step = Math.max(niceStep(top), top <= 8 ? 1 : 0) || 1;
     const max = Math.max(step * 2, Math.ceil(top / step) * step);
-    const X0 = 34, W = 298, Y0 = 16, H = 110, slot = W / bars.length, bw = Math.min(26, slot * 0.62);
+    const X0 = 30, W = 136, Y0 = 16, H = 110, slot = W / bars.length, bw = Math.min(16, slot * 0.68);
     const yv = (v) => Y0 + H - v / max * H;
     let out = `<defs><linearGradient id="gb-${kind}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sub-${tk}-a)"/><stop offset="1" style="stop-color:var(--sub-${tk}-b)"/></linearGradient></defs>`;
     for (let v = 0; v <= max; v += step) out += `<line class="gl" x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}"/><text class="ax" x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
@@ -200,7 +231,7 @@
     return `<section class="glass chart-card" aria-label="${esc(title)}">
       <h3 class="ctitle"><button class="chart-toggle" data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-text"><b>${esc(title)}</b><small>${esc(summary)}</small></span><span class="chev" aria-hidden="true">${CHEV}</span></button></h3>
       <div class="chart-body" id="chart-${kind}" ${collapsed ? 'hidden' : ''}>
-        <svg viewBox="0 0 340 160" width="100%" role="img" aria-label="${esc(title)} bar chart. ${esc(summary)}">${out}</svg>
+        <svg viewBox="0 0 170 160" width="100%" role="img" aria-label="${esc(title)} bar chart. ${esc(summary)}">${out}</svg>
         <div class="legend"><span><i style="background:var(--sub-${tk}-a)"></i>${legendName}${unitNote}</span>${target ? `<span><i class="dash"></i>${targetText}</span>` : ''}</div>
       </div></section>`;
   }
@@ -209,13 +240,23 @@
   function prefsOf(state) {
     const p = state.dataPrefs || {};
     const saved = Array.isArray(p.cards) ? p.cards.filter((k, i, arr) => CARDS[k] && arr.indexOf(k) === i) : [];
+    const chartOrder = saved.filter((k) => k !== 'consistency');
+    const cards = ['consistency', ...chartOrder, ...DEFAULT_ORDER.filter((k) => k !== 'consistency' && !chartOrder.includes(k))];
     const collapsed = {};
     Object.keys(p.collapsed || {}).forEach((k) => { if (CARDS[k] && p.collapsed[k]) collapsed[k] = true; });
-    return { cards: [...saved, ...DEFAULT_ORDER.filter((k) => !saved.includes(k))], collapsed };
+    const choices = habitChoices(state);
+    const habitSlots = Array.isArray(p.habitSlots)
+      ? Array.from({ length: 3 }, (_, i) => choices.some((choice) => choice.key === p.habitSlots[i]) ? p.habitSlots[i] : null)
+      : [...choices.slice(0, 3).map((choice) => choice.key), null, null].slice(0, 3);
+    return { cards, collapsed, habitSlots };
   }
 
   function customizeHtml(prefs) {
-    const rows = prefs.cards.map((id, i) => `<div class="cust-row"><b class="cust-name">${CARDS[id]}</b><div class="arrows"><button class="reorder" data-c-move="${i}:-1" aria-label="Move ${CARDS[id]} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-c-move="${i}:1" aria-label="Move ${CARDS[id]} down" ${i === prefs.cards.length - 1 ? 'disabled' : ''}>↓</button></div></div>`).join('');
+    const charts = prefs.cards.filter((id) => id !== 'consistency');
+    const rows = `<div class="cust-row cust-pinned"><b class="cust-name">Consistency Score</b><span class="cust-fixed">Always above the chart grid</span></div>${charts.map((id, i) => {
+      const position = i + 1;
+      return `<div class="cust-row"><b class="cust-name">${CARDS[id]}</b><div class="arrows"><button class="reorder" data-c-move="${position}:-1" aria-label="Move ${CARDS[id]} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-c-move="${position}:1" aria-label="Move ${CARDS[id]} down" ${i === charts.length - 1 ? 'disabled' : ''}>↓</button></div></div>`;
+    }).join('')}`;
     return `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> INSIGHTS</div><div class="chead"><h1>Customize</h1><button class="text-button" id="cust-done">Done</button></div></div>
       <h2 class="sec-title">Card order</h2>${rows}`;
   }
@@ -231,13 +272,20 @@
     }
     const c = build(state);
     const look = opts && opts.look;
-    const pieces = { consistency: consistency(state, c, look) };
+    const pieces = { consistency: consistency(state, c, look, prefs.habitSlots) };
     ['caffeine', 'drinks', 'nicotine', 'weed'].forEach((kind) => { pieces[kind] = chartCard(kind, state, c, !!prefs.collapsed[kind]); });
+    const chartOrder = prefs.cards.filter((id) => id !== 'consistency');
+    const chartGrid = chartOrder.map((id) => pieces[id]).join('');
     const chip = `${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(c.today)}`;
     el.innerHTML = `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> INSIGHTS</div><div class="titlerow"><h1>Data</h1><span class="datechip">Today · ${chip}</span></div></div>
       <div class="seg" role="group" aria-label="Time range">${RANGES.map((r) => `<button data-range="${r}" aria-pressed="${r === range}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div>
-      ${prefs.cards.map((id) => pieces[id]).join('')}`;
+      ${pieces.consistency}<div class="chart-grid" aria-label="Substance charts">${chartGrid}</div>`;
     el.querySelectorAll('[data-range]').forEach((b) => b.onclick = () => { range = b.dataset.range; render(el, state, opts); });
+    el.querySelectorAll('[data-streak-slot]').forEach((picker) => picker.onchange = () => {
+      const next = prefsOf(state);
+      next.habitSlots[Number(picker.dataset.streakSlot)] = picker.value || null;
+      save(next);
+    });
     el.querySelectorAll('[data-collapse]').forEach((b) => b.onclick = () => {
       const p = prefsOf(state), id = b.dataset.collapse;
       if (p.collapsed[id]) delete p.collapsed[id]; else p.collapsed[id] = true;

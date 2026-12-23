@@ -3,6 +3,8 @@
 
   const groups = { drinks: 'Drinks', nicotine: 'Nicotine' };
   const copy = (value) => JSON.parse(JSON.stringify(value));
+  const CFG = root.DayMarkConfig;
+  if (!CFG) throw new Error('config.js must load before app.js');
 
   function createInitialState() {
     return {
@@ -18,6 +20,8 @@
   function cleanExtra(extra) {
     const out = {};
     ['section', 'tag', 'note'].forEach((k) => { const v = String((extra && extra[k]) || '').trim().slice(0, 40); if (v) out[k] = v; });
+    const goal = Math.round(Number(extra && extra.goalMin));
+    if (goal > 0 && goal <= 600) out.goalMin = goal;
     return out;
   }
 
@@ -47,7 +51,7 @@
     const item = next.lists[listKey].items.find((entry) => entry.id === itemId);
     if (!item) return state;
     item.label = text;
-    delete item.section; delete item.tag; delete item.note;
+    delete item.section; delete item.tag; delete item.note; delete item.goalMin;
     Object.assign(item, cleanExtra(extra));
     return next;
   }
@@ -126,9 +130,9 @@
   }
 
   // ---- Substance logging: timestamped entries kept in step with the totals the Data tab reads ----
-  const SUBSTANCE_GOALS = { drinks: 2, nicotine: 10, caffeine: 400, weed: 30 }; // ring targets (caffeine is a daily cap)
-  const WEED_STEP_MG = 5;      // the weed − / + buttons move by this many mg
-  const WEED_SESSION_MG = 10;  // what "+1 Session" counts as, in mg THC
+  const SUBSTANCE_GOALS = CFG.goals; // ring targets (caffeine is a daily cap); edit in config.js
+  const WEED_STEP_MG = CFG.weedStepMg;
+  const WEED_SESSION_MG = CFG.weedSessionMg;
   const SUB_KINDS = { drinks: { group: 'drinks' }, nicotine: { group: 'nicotine' }, caffeine: { mg: true }, weed: { mg: true } };
   const SUB_EXTRA_ITEMS = [{ id: 'otherDrinks', label: 'Other', group: 'drinks' }];
 
@@ -210,7 +214,55 @@
     return next;
   }
 
-  const api = { logSubstance, undoSubstance, subTotals, createInitialState, addChecklistItem, renameChecklistItem, updateChecklistItem, toggleChecklistItem, migrate, adjustCount, addDose, removeDose, DOSES };
+  // ---- Timed habits and journal (saved with the rest of the state) ----
+  function goalOf(item) {
+    const set = Number(item && item.goalMin);
+    if (set > 0) return set;
+    const m = /(\d+)\s*min/i.exec((item && item.label) || '');
+    return m ? Number(m[1]) : 0;
+  }
+
+  function addProgress(state, date, id, seconds) {
+    const next = copy(state);
+    const list = next.lists.personal;
+    list.progress = list.progress || {};
+    const day = list.progress[date] = list.progress[date] || {};
+    day[id] = Math.max(0, (day[id] || 0) + Math.round(seconds));
+    return next;
+  }
+
+  function startTimer(state, id, now) {
+    if (((state.lists.personal.timers || {})[id])) return state;
+    const next = copy(state);
+    next.lists.personal.timers = next.lists.personal.timers || {};
+    next.lists.personal.timers[id] = { t: now, date: dayKey(new Date(now)) };
+    return next;
+  }
+
+  function stopTimer(state, id, now) {
+    const running = (state.lists.personal.timers || {})[id];
+    if (!running) return state;
+    const next = addProgress(state, running.date, id, Math.max(0, now - running.t) / 1000);
+    delete next.lists.personal.timers[id];
+    return next;
+  }
+
+  function addJournal(state, date, text, t, id) {
+    const clean = String(text || '').trim().slice(0, 2000);
+    if (!clean) return state;
+    const next = copy(state);
+    next.journal = next.journal || {};
+    (next.journal[date] = next.journal[date] || []).push({ id: id || `j-${t}`, t, text: clean });
+    return next;
+  }
+
+  function removeJournal(state, date, id) {
+    const next = copy(state);
+    if (next.journal && next.journal[date]) next.journal[date] = next.journal[date].filter((entry) => entry.id !== id);
+    return next;
+  }
+
+  const api = { goalOf, addProgress, startTimer, stopTimer, addJournal, removeJournal, logSubstance, undoSubstance, subTotals, createInitialState, addChecklistItem, renameChecklistItem, updateChecklistItem, toggleChecklistItem, migrate, adjustCount, addDose, removeDose, DOSES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.DayMarkDomain = api;
 
@@ -218,7 +270,12 @@
 
   const STORAGE_KEY = 'daymark-prototype-v1';
   const $ = (selector) => document.querySelector(selector);
-  let state = loadState();
+  // The only two places the app reads or writes saved data. Demo mode (address ends in ?demo=1)
+  // swaps in placeholder data from mock-data.js and never writes anything.
+  const demo = typeof URLSearchParams !== 'undefined' && new URLSearchParams(root.location ? root.location.search : '').has('demo') && !!root.DayMarkMock;
+  const store = demo ? { load: () => migrate(root.DayMarkMock.buildState()), save() {} } : { load: loadFromDevice, save: saveToDevice };
+  if (demo) document.body.classList.add('demo');
+  let state = store.load();
   let selectedTab = 'personal';
   let selectedDate = localDateKey(new Date());
   let editMode = false;
@@ -226,7 +283,7 @@
   let editingId = null;
   let menuOpen = false;
 
-  function loadState() {
+  function loadFromDevice() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (!saved) return createInitialState();
@@ -235,9 +292,11 @@
     } catch (_) { return createInitialState(); }
   }
 
-  function save() {
+  function saveToDevice() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }
+
+  function save() { store.save(state); }
 
   function localDateKey(date) {
     const y = date.getFullYear();
@@ -277,7 +336,7 @@
       button.setAttribute('aria-selected', String(active));
     });
     renderTabActions();
-    if (selectedTab === 'data') DayMarkGraphs.render($('#screen'), state, { onChange: (prefs) => { const next = copy(state); next.dataPrefs = prefs; commit(next); } });
+    if (selectedTab === 'data') DayMarkGraphs.render($('#screen'), state, { look: habitLook, onChange: (prefs) => { const next = copy(state); next.dataPrefs = prefs; commit(next); } });
     else if (selectedTab === 'substance') renderSubstance();
     else renderPersonal();
   }
@@ -299,7 +358,7 @@
         event.stopPropagation();
         menuOpen = false;
         if (button.dataset.dataMenu === 'customize') { DayMarkGraphs.setEditing(true); render(); }
-        else if (window.confirm('Reset the Data tab order and squares to default?')) { const next = copy(state); delete next.dataPrefs; commit(next); }
+        else if (window.confirm('Reset the Data tab card order to default?')) { const next = copy(state); delete next.dataPrefs; commit(next); }
         else render();
       });
       return;
@@ -353,72 +412,6 @@
     return { current, best: Math.max(best, current) };
   }
 
-  function renderChecklist(key) {
-    const isToday = selectedDate === localDateKey(new Date());
-    const list = state.lists[key];
-    const done = list.completions[selectedDate] || [];
-    const completedCount = list.items.filter((item) => done.includes(item.id)).length;
-    const title = 'Personal';
-    $('#screen').innerHTML = `
-      <div class="screen-head">
-        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
-        <h1>${title}</h1>
-        <div class="date-nav">
-          <button class="icon-button" id="prev-day" aria-label="Previous day">‹</button>
-          <span>${escapeHtml(formatDate(selectedDate))}</span>
-          <button class="icon-button" id="next-day" aria-label="Next day" ${isToday ? 'disabled' : ''}>›</button>
-          ${isToday ? '' : '<button class="today-link" id="go-today">Today</button>'}
-        </div>
-      </div>
-      <div class="streak-card"><span><b>🔥 ${streaks(list).current}</b> day streak</span><span class="best">best ${streaks(list).best}</span></div>
-      <div class="progress"><div class="progress-text"><span>${isToday ? 'Today' : 'This day'}</span><b>${completedCount} of ${list.items.length}</b></div><div class="progress-track"><div class="progress-fill" style="width:${list.items.length ? Math.round(completedCount / list.items.length * 100) : 0}%"></div></div></div>
-      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
-      ${addMode ? `<form id="add-form" class="add-form"><label class="sr-only" for="new-item">New ${title} item</label><input id="new-item" maxlength="70" placeholder="New ${title.toLowerCase()} item…" autocomplete="off"><button type="button" class="cancel-add" id="cancel-add">Cancel</button><button type="submit" aria-label="Add item">＋</button></form>` : ''}
-      <ul class="checklist" aria-label="${title} checklist">
-        ${list.items.length ? list.items.map((item, index) => {
-          const checked = done.includes(item.id);
-          return `<li class="check-row ${checked ? 'checked' : ''}">
-            ${editMode ? `<button class="reorder" data-move="${index}" aria-label="Move ${escapeHtml(item.label)} down">↕</button>` : ''}
-            <button class="check-toggle" data-check="${escapeHtml(item.id)}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${escapeHtml(item.label)}" aria-pressed="${checked}"><span class="checkmark"></span><span class="item-label">${escapeHtml(item.label)}</span></button>
-            ${editMode ? `<button class="rename-item" data-rename="${escapeHtml(item.id)}">Rename</button><button class="delete-item" data-delete="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.label)}">×</button>` : ''}
-          </li>`;
-        }).join('') : `<li class="empty-row"><span class="empty-mark">＋</span><span>Your list starts here.<br><small>Tap ⋯ in the top corner to add a habit.</small></span></li>`}
-      </ul>`;
-
-    $('#prev-day').onclick = () => shiftDate(-1);
-    $('#next-day').onclick = () => shiftDate(1);
-    $('#go-today')?.addEventListener('click', () => { selectedDate = localDateKey(new Date()); render(); });
-    $('#done-editing')?.addEventListener('click', () => { editMode = false; render(); });
-    $('#cancel-add')?.addEventListener('click', () => { addMode = false; render(); });
-    $('#new-item')?.addEventListener('keydown', (event) => { if (event.key === 'Escape') { addMode = false; render(); } });
-    if ($('#add-form')) $('#add-form').onsubmit = (event) => {
-      event.preventDefault();
-      const input = $('#new-item');
-      const label = input.value.trim();
-      if (!label) return input.focus();
-      commit(addChecklistItem(state, key, label));
-      $('#new-item').focus();
-    };
-    document.querySelectorAll('[data-check]').forEach((button) => button.onclick = () => commit(toggleChecklistItem(state, key, selectedDate, button.dataset.check)));
-    document.querySelectorAll('[data-rename]').forEach((button) => button.onclick = () => {
-      const item = state.lists[key].items.find((entry) => entry.id === button.dataset.rename);
-      const label = window.prompt('Rename checklist item', item?.label || '');
-      if (label !== null && label.trim()) commit(renameChecklistItem(state, key, button.dataset.rename, label));
-    });
-    document.querySelectorAll('[data-delete]').forEach((button) => button.onclick = () => {
-      if (!window.confirm('Delete this checklist item? Past days keep their history.')) return;
-      const next = copy(state);
-      next.lists[key].items = next.lists[key].items.filter((item) => item.id !== button.dataset.delete);
-      const today = localDateKey(new Date());
-      if (next.lists[key].completions[today]) next.lists[key].completions[today] = next.lists[key].completions[today].filter((id) => id !== button.dataset.delete);
-      commit(next);
-    });
-    document.querySelectorAll('[data-move]').forEach((button) => button.onclick = () => {
-      const next = copy(state); const index = Number(button.dataset.move); const target = Math.min(next.lists[key].items.length - 1, index + 1);
-      [next.lists[key].items[index], next.lists[key].items[target]] = [next.lists[key].items[target], next.lists[key].items[index]]; commit(next);
-    });
-  }
-
   let audioCtx = null;
   function playChime() {
     try {
@@ -439,63 +432,75 @@
     } catch (error) { /* sound is optional */ }
   }
 
-  // Slide every habit card from where it was to where it is now.
-  // A habit being completed falls behind the others and bounces once at the bottom;
-  // a habit being un-checked rises in front of the others.
+  // Slide every habit row from where it was to where it is now. A habit being completed falls
+  // behind the other cards and bounces once at the bottom; a habit being un-checked rises in front.
+  function capturePositions() {
+    return new Map([...document.querySelectorAll('.hcard[data-id]')].map((card) => [card.dataset.id, card.getBoundingClientRect()]));
+  }
+
   function animateMoves(before, movedId, completed) {
     if (!before || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-    const touched = [];
+    const rows = [...document.querySelectorAll('.hcard[data-id]')];
+    const cards = [...document.querySelectorAll('.rcard')];
+    const movedRow = rows.find((row) => row.dataset.id === movedId);
+    const movedCard = movedRow ? movedRow.closest('.rcard') : null;
     let pending = 0;
-    const settle = () => { pending -= 1; if (pending <= 0) touched.forEach((card) => { card.style.position = ''; card.style.zIndex = ''; }); };
-    document.querySelectorAll('.hcard[data-id]').forEach((card) => {
-      if (!card.animate) return;
-      const old = before.get(card.dataset.id);
+    const restore = () => cards.forEach((card) => { card.style.position = ''; card.style.zIndex = ''; });
+    const settle = () => { pending -= 1; if (pending <= 0) restore(); };
+    cards.forEach((card) => { card.style.position = 'relative'; card.style.zIndex = card === movedCard ? (completed ? '0' : '3') : (completed ? '1' : '2'); });
+    rows.forEach((row) => {
+      if (!row.animate) return;
+      const old = before.get(row.dataset.id);
       if (!old) return;
-      const now = card.getBoundingClientRect();
+      const now = row.getBoundingClientRect();
       const dx = old.left - now.left, dy = old.top - now.top;
-      const moved = card.dataset.id === movedId;
+      const moved = row.dataset.id === movedId;
       if (!dx && !dy && !moved) return;
-      card.style.position = 'relative';
-      card.style.zIndex = moved ? (completed ? '0' : '3') : (completed ? '1' : '2');
-      touched.push(card);
       let slide;
       if (moved && completed) {
-        slide = card.animate([
+        slide = row.animate([
           { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 1, easing: 'cubic-bezier(.5, 0, .9, .5)' },
           { offset: 0.78, transform: 'translate(0, 0) scale(.96)', opacity: 0.8, easing: 'ease-out' },
           { offset: 0.9, transform: 'translate(0, -6px) scale(1)', opacity: 1, easing: 'ease-in' },
           { transform: 'translate(0, 0) scale(1)', opacity: 1 }
         ], { duration: 800 });
       } else {
-        slide = card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: moved ? 650 : 450, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+        slide = row.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: moved ? 650 : 450, easing: 'cubic-bezier(.2, .8, .2, 1)' });
       }
       pending += 1;
       slide.onfinish = settle;
       slide.oncancel = settle;
       if (moved && completed) {
-        const circle = card.querySelector('.hcircle');
+        const circle = row.querySelector('.hcircle');
         if (circle && circle.animate) circle.animate([{ transform: 'scale(.6)' }, { transform: 'scale(1.25)' }, { transform: 'scale(1)' }], { duration: 400, easing: 'ease-out' });
       }
     });
+    if (pending === 0) restore();
   }
 
-  // Purely visual: pick an icon and accent color for a habit from its words.
+  // ---- Personal tab ----
+  // Purely visual: an icon and a tone (colors live in theme.css) for each habit, picked from its words.
   const ICONS = {
     pill: '<g transform="rotate(-45 12 12)"><rect x="3" y="8" width="18" height="8" rx="4"/><path d="M12 8v8"/></g>',
     dumbbell: '<path d="M6.5 7v10M3.5 9.5v5M17.5 7v10M20.5 9.5v5M6.5 12h11"/>',
     shaker: '<path d="M8.5 3.5h7l-1 4v11.2a1.8 1.8 0 01-1.8 1.8h-1.4a1.8 1.8 0 01-1.8-1.8V7.5zM8.5 8.5h7"/>',
-    drop: '<path d="M12 3.5s6 6.3 6 10.8a6 6 0 01-12 0C6 9.800 12 3.500 12 3.500z"/>',
+    drop: '<path d="M12 3.5s6 6.3 6 10.8a6 6 0 01-12 0C6 9.8 12 3.5 12 3.5z"/>',
     book: '<path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13"/>',
-    house: '<path d="M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6"/>',
-    moon: '<path d="M20 14.500A8 8 0 019.500 4a8 8 0 1010.500 10.500z"/>',
-    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>',
-    shield: '<path d="M12 3l7 3v5.500c0 4.300-3 7.700-7 9.500-4-1.800-7-5.200-7-9.500V6z"/>',
-    heart: '<path d="M12 20s-7.500-4.600-7.500-10.200A4.200 4.200 0 0112 7.400a4.200 4.200 0 017.500 2.400C19.500 15.400 12 20 12 20z"/>'
+    house: '<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-6h4v6"/>',
+    moon: '<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+    sunHigh: '<circle cx="12" cy="9" r="3.5"/><path d="M12 2.5v1.5M4.5 9H6M18 9h1.5M6.3 3.3l1 1M17.7 3.3l-1 1M3 16.5h18M6 20.5h12"/>',
+    target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',
+    list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+    pen: '<path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM8 4v16M11 8h5"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    shield: '<path d="M12 3l7 3v5.5c0 4.3-3 7.7-7 9.5-4-1.8-7-5.2-7-9.5V6z"/>',
+    heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0112 7.4a4.2 4.2 0 017.5 2.4C19.5 15.4 12 20 12 20z"/>'
   };
   const ICON_RULES = [
     [/no fap|quit|avoid|sober|clean/, 'shield'],
     [/supplement|vitamin|capsule|pill|\bmeds?\b|medicat/, 'pill'],
-    [/workout|gym|lift|exercise|\brun|train|fitness|cardio/, 'dumbbell'],
+    [/workout|gym|lift|exercise|\brun|train|fitness|cardio|stretch/, 'dumbbell'],
     [/gainer|protein|shake|creatine/, 'shaker'],
     [/water|hydrat|drink/, 'drop'],
     [/read|book|study|learn|journal|mindset/, 'book'],
@@ -504,8 +509,9 @@
     [/morning|wake|sunrise/, 'sun'],
     [/health/, 'heart']
   ];
-  const TAG_COLORS = { health: '#7aa7ff', fitness: '#ff9f7a', mindset: '#4fd8c8', career: '#f2c36b' };
-  const PALETTE = ['#7aa7ff', '#ff9f7a', '#4fd8c8', '#f2c36b', '#b79cff', '#f58ac0'];
+  const TAG_TONES = { health: 'blue', fitness: 'orange', mindset: 'teal', career: 'gold' };
+  const TONES = ['blue', 'orange', 'teal', 'gold', 'violet', 'pink'];
+  const glyph = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
   function habitLook(item) {
     const label = item.label.toLowerCase();
     const group = `${item.tag || ''} ${item.section || ''}`.toLowerCase();
@@ -513,12 +519,26 @@
     const seed = (item.tag || item.label).toLowerCase();
     let h = 0;
     for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const color = TAG_COLORS[(item.tag || '').toLowerCase()] || PALETTE[h % PALETTE.length];
-    const inner = hit ? `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[hit[1]]}</svg>` : `<b>${escapeHtml(item.label.trim().charAt(0).toUpperCase())}</b>`;
-    return { color, inner };
+    const tone = TAG_TONES[(item.tag || '').toLowerCase()] || TONES[h % TONES.length];
+    const inner = hit ? glyph(hit[1]) : `<b>${escapeHtml(item.label.trim().charAt(0).toUpperCase())}</b>`;
+    return { tone, inner };
   }
-  const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3-1.500 4.500-3 6.500S6.500 13 8 16.500C9 19 10.800 20.500 12 20.500c3.500 0 6-2.700 6-6 0-3-1.800-4.500-3-6-.5 1.500-1.500 2.500-2.500 2.500C13.500 8.500 13.500 5 12 3z"/></svg>';
-  const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800z"/></svg>';
+  function routineLook(name) {
+    const n = name.toLowerCase();
+    if (/morning|wake|sunrise/.test(n)) return { tone: 'gold', icon: glyph('sun') };
+    if (/afternoon|midday|noon/.test(n)) return { tone: 'orange', icon: glyph('sunHigh') };
+    if (/evening|night|bed|wind/.test(n)) return { tone: 'violet', icon: glyph('moon') };
+    if (/focus|growth|work|career|study/.test(n)) return { tone: 'teal', icon: glyph('target') };
+    return { tone: 'blue', icon: glyph('list') };
+  }
+  const routineRank = (name) => (/morning|wake|sunrise/i.test(name) ? 0 : /afternoon|midday|noon/i.test(name) ? 1 : /evening|night|bed|wind/i.test(name) ? 2 : 3);
+  const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3-1.5 4.5-3 6.5S6.5 13 8 16.5C9 19 10.8 20.5 12 20.5c3.5 0 6-2.7 6-6 0-3-1.8-4.5-3-6-.5 1.5-1.5 2.5-2.5 2.5C13.5 8.5 13.5 5 12 3z"/></svg>';
+  const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
+  const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>';
+  const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  let journalOpen = false;
 
   function habitStreak(list, id) {
     const today = localDateKey(new Date());
@@ -530,6 +550,20 @@
     return n;
   }
 
+  // Saves a progress change; if it reaches the habit's target minutes, the habit is checked off too.
+  function applyProgress(next, id, date) {
+    const list = next.lists.personal;
+    const item = list.items.find((entry) => entry.id === id);
+    const reached = item && goalOf(item) && (((list.progress || {})[date] || {})[id] || 0) >= goalOf(item) * 60;
+    const finished = (list.completions[date] || []).includes(id);
+    if (reached && !finished && date === selectedDate) {
+      const before = capturePositions();
+      commit(toggleChecklistItem(next, 'personal', date, id));
+      playChime();
+      animateMoves(before, id, true);
+    } else commit(next);
+  }
+
   function renderPersonal() {
     const key = 'personal';
     const list = state.lists[key];
@@ -538,7 +572,9 @@
     const done = list.completions[selectedDate] || [];
     const completed = list.items.filter((item) => done.includes(item.id)).length;
     const total = list.items.length;
+    const pctDone = total ? completed / total * 100 : 0;
     const st = streaks(list);
+    const progressToday = (list.progress || {})[selectedDate] || {};
 
     // week strip (Sunday to Saturday) around the selected day
     const sel = new Date(`${selectedDate}T12:00:00`);
@@ -554,49 +590,71 @@
     }).join('');
     const weekDots = week.map((d, i) => {
       const k = localDateKey(d);
-      const cls = k > todayKey ? 'na' : isFull(list, k) ? 'on' : '';
-      return `<span class="wkc ${cls}">${letters[i]}</span>`;
+      return `<span class="wkc ${k <= todayKey && isFull(list, k) ? 'on' : ''}">${letters[i]}</span>`;
     }).join('');
 
-    const pctDone = total ? completed / total * 100 : 0;
-    const message = !total ? 'Add your first habit below.' : completed === total ? 'All habits done. Great work!' : `${completed} of ${total} habits completed ${isToday ? 'today' : 'that day'} · Keep it up!`;
-    const chipText = !total ? 'Add your first habit to begin' : completed === total ? 'Day complete. Your streak is safe' : st.current === 0 ? 'Complete every habit to start your streak' : `Finish today to keep your ${st.current}-day streak`;
-    const dateChip = `${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}`;
-    const title = isToday ? "Today's Focus" : `${formatDate(selectedDate, { weekday: 'long' })}'s Focus`;
-
-    // group habits by section, in order of first appearance
-    const hasSections = list.items.some((item) => item.section);
-    const sections = [];
-    const finished = editMode ? [] : list.items.filter((item) => done.includes(item.id));
-    (editMode ? list.items : list.items.filter((item) => !done.includes(item.id))).forEach((item) => {
-      const name = item.section || (hasSections ? 'Habits' : '');
-      let group = sections.find((g) => g.name === name);
-      if (!group) { group = { name, items: [] }; sections.push(group); }
+    // routines: habits grouped by section, standard routines in time-of-day order
+    const pool = editMode ? list.items : list.items.filter((item) => !done.includes(item.id));
+    const routines = [];
+    pool.forEach((item) => {
+      const name = item.section || 'Habits';
+      let group = routines.find((g) => g.name === name);
+      if (!group) { group = { name, items: [] }; routines.push(group); }
       group.items.push(item);
     });
-    const sectionNames = [...new Set(list.items.map((i) => i.section).filter(Boolean))];
+    routines.sort((a, b) => routineRank(a.name) - routineRank(b.name));
+    const finished = editMode ? [] : list.items.filter((item) => done.includes(item.id));
+    const nextUp = routines.flatMap((g) => g.items)[0];
+
+    const message = !total ? 'Add your first habit below.' : completed === total ? 'All habits done. Great work!' : `${completed} of ${total} habits completed ${isToday ? 'today' : 'that day'} · Keep it up!`;
+    const chip = !total ? `${SPARK}<span>Add your first habit to begin</span>` : completed === total ? `${SPARK}<span><b>All done</b> · Your streak is safe</span>` : `${ARROW}<span><b>Next up</b> · ${escapeHtml(nextUp ? nextUp.label : '')}</span>`;
+    const dateChip = `${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}`;
+    const title = isToday ? "Today's Focus" : `${formatDate(selectedDate, { weekday: 'long' })}'s Focus`;
+    const sectionNames = [...new Set([...CFG.routineNames, ...list.items.map((i) => i.section).filter(Boolean)])];
+
     const form = (item) => `<form class="hform" id="${item ? 'edit-form' : 'add-form'}" data-id="${item ? escapeHtml(item.id) : ''}">
         <input id="${item ? 'edit-name' : 'new-item'}" maxlength="70" placeholder="Habit name" aria-label="Habit name" autocomplete="off" value="${item ? escapeHtml(item.label) : ''}">
-        <div class="row2"><input name="section" list="sections" maxlength="40" placeholder="Section (Morning…)" aria-label="Section" value="${item ? escapeHtml(item.section || '') : ''}"><input name="tag" maxlength="40" placeholder="Tag (Health…)" aria-label="Tag" value="${item ? escapeHtml(item.tag || '') : ''}"></div>
-        <input name="note" maxlength="40" placeholder="Note on the right (1 capsule…)" aria-label="Note" value="${item ? escapeHtml(item.note || '') : ''}">
+        <div class="row2"><input name="section" list="sections" maxlength="40" placeholder="Routine (Morning Routine…)" aria-label="Routine" value="${item ? escapeHtml(item.section || '') : ''}"><input name="tag" maxlength="40" placeholder="Tag (Health…)" aria-label="Tag" value="${item ? escapeHtml(item.tag || '') : ''}"></div>
+        <div class="row2"><input name="goalMin" type="number" inputmode="numeric" min="1" max="600" placeholder="Target minutes (optional)" aria-label="Target minutes" value="${item && item.goalMin ? item.goalMin : ''}"><input name="note" maxlength="40" placeholder="Note (1 capsule…)" aria-label="Note" value="${item ? escapeHtml(item.note || '') : ''}"></div>
         <div class="actions"><button type="button" class="cancel" data-cancel>Cancel</button><button type="submit" class="save">${item ? 'Save' : 'Add habit'}</button></div>
       </form>`;
 
-    const row = (item, index, peers) => {
+    const row = (item, index, peers, inCompleted) => {
       const checked = done.includes(item.id);
       const name = escapeHtml(item.label);
       const id = escapeHtml(item.id);
       const streak = habitStreak(list, item.id);
       const look = habitLook(item);
+      const goal = goalOf(item);
+      const secs = progressToday[item.id] || 0;
+      const running = (list.timers || {})[item.id];
       const edit = editMode
         ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === peers.length - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-edit="${id}" aria-label="Edit ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
         : '';
       const note = !editMode && item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '';
-      return `<div class="hcard ${checked ? 'checked' : ''} ${editMode ? 'editing' : ''}" data-id="${id}" style="--c:${look.color}">
-          <button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hicon" aria-hidden="true">${look.inner}</span>
-            <span class="htext"><span class="hrow"><span class="hname2">${name}</span>${note}</span><span class="hmeta">Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span><span class="hcircle">${checked ? '✓' : ''}</span></button>
-          ${edit}</div>${editingId === item.id ? form(item) : ''}`;
+      const where = inCompleted && item.section ? `${escapeHtml(item.section)} · ` : '';
+      const extra = goal && !editMode && !checked
+        ? `<div class="hextra"><div class="hprog"><div class="hbar2"><i style="width:${Math.min(100, secs / 60 / goal * 100)}%"></i></div><span class="hmin" data-prog="${id}" data-base="${secs}" data-goal="${goal}">${Math.floor(secs / 60)} / ${goal} min</span></div>
+            <div class="hbtns"><button class="mini ${running ? 'run' : ''}" data-timer="${id}" ${!isToday && !running ? 'disabled' : ''}>${running ? `${STOP}Stop <span data-live="${id}">${clock(Date.now() - running.t)}</span>` : `${PLAY}Start Timer`}</button><button class="mini" data-addmin="${id}">+${CFG.timerStepMin}m</button></div></div>`
+        : '';
+      return `<div class="hcard tone-${look.tone} ${checked ? 'checked' : ''} ${editMode ? 'editing' : ''}" data-id="${id}">
+          <div class="hline"><button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hicon" aria-hidden="true">${look.inner}</span>
+            <span class="htext"><span class="hrow"><span class="hname2">${name}</span>${note}</span><span class="hmeta">${where}Daily${streak ? ` · ${streak} day streak` : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span><span class="hcircle">${checked ? '✓' : ''}</span></button>
+          ${edit}</div>${extra}</div>${editingId === item.id ? form(item) : ''}`;
     };
+
+    const routineCard = (g) => {
+      const look = routineLook(g.name);
+      const members = list.items.filter((i) => (i.section || 'Habits') === g.name);
+      const dn = members.filter((i) => done.includes(i.id)).length;
+      return `<section class="rcard" aria-label="${escapeHtml(g.name)}"><div class="rhead"><span class="hicon sm tone-${look.tone}" aria-hidden="true">${look.icon}</span><h2>${escapeHtml(g.name)}</h2><span class="rcount ${dn === members.length ? 'full' : ''}">${dn}/${members.length}</span></div>${g.items.map((item, i) => row(item, i, g.items, false)).join('')}</section>`;
+    };
+
+    const entries = (state.journal || {})[selectedDate] || [];
+    const stampOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const journalCard = `<section class="rcard jcard" aria-label="Journal"><div class="rhead"><span class="hicon sm tone-pink" aria-hidden="true">${glyph('pen')}</span><h2>Journal</h2><span class="rcount">${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}</span></div>
+        ${entries.length ? `<div class="jentries">${entries.slice(-3).reverse().map((e) => `<div class="jentry"><div style="flex:1;min-width:0"><small>${stampOf(e.t)}</small><p>${escapeHtml(e.text)}</p></div><button class="delete-item" data-jdel="${escapeHtml(e.id)}" aria-label="Delete journal entry">×</button></div>`).join('')}</div>` : '<p class="jbody">How did the day go? Capture a thought, a win, or something to change.</p>'}
+        ${journalOpen ? `<form class="jform" id="journal-form"><textarea id="journal-text" maxlength="2000" placeholder="Write an entry…" aria-label="Journal entry"></textarea><div class="jactions"><button type="button" class="btn ghost" data-jcancel>Cancel</button><button type="submit" class="btn">Save entry</button></div></form>` : '<button class="btn jlog" id="log-entry">Log Entry</button>'}</section>`;
 
     $('#screen').innerHTML = `
       <div class="screen-head">
@@ -607,15 +665,15 @@
       <section class="focus" aria-label="${title}">
         <div class="fhead"><h2>${title}</h2><p class="fmsg">${message}</p></div>
         <div class="fgrid">
-          <div class="ring" role="img" aria-label="${completed} of ${total} habits done"><svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset=".55" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><circle cx="50" cy="50" r="41" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed}<i> / ${total}</i></span></div>
-          <div class="fbody streakbox"><div class="sbrow"><span class="flame">${FLAME}</span><div><b>${st.current} Day Streak</b><small>Best: ${st.best} days</small></div></div><div class="wkcircles" aria-hidden="true">${weekDots}</div></div>
+          <div class="ring" role="img" aria-label="${completed} of ${total} habits done, ${Math.round(pctDone)} percent"><svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ring-a)"/><stop offset=".55" style="stop-color:var(--ring-b)"/><stop offset="1" style="stop-color:var(--ring-c)"/></linearGradient></defs><circle class="rtrack" cx="50" cy="50" r="41" fill="none" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed}/${total}<i>${Math.round(pctDone)}%</i></span></div>
+          <div class="fbody streakbox"><div class="sbrow"><span class="flame">${FLAME}</span><div><b>${st.current} Day Streak</b><small>Best: ${st.best} ${st.best === 1 ? 'day' : 'days'}</small></div></div><div class="wkcircles" aria-hidden="true">${weekDots}</div></div>
         </div>
-        <div class="fchip">${SPARK}<span>${chipText}</span></div>
+        <div class="fchip">${chip}</div>
       </section>
       ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
-      ${total ? `<div class="listhead"><span>Habits</span><span>${total} total</span></div>` : ''}
-      ${sections.map((g) => `<section>${g.name ? `<h2 class="sec-title">${escapeHtml(g.name)}</h2>` : ''}${g.items.map((item, i) => row(item, i, g.items)).join('')}</section>`).join('')}
-      ${finished.length ? `<section class="completed-section"><h2 class="sec-title">Completed · ${finished.length}</h2>${finished.map((item, i) => row(item, i, finished)).join('')}</section>` : ''}
+      ${routines.map(routineCard).join('')}
+      ${editMode ? '' : journalCard}
+      ${finished.length ? `<section class="rcard completed-section" aria-label="Completed"><div class="rhead"><span class="hicon sm tone-green" aria-hidden="true">${glyph('check')}</span><h2>Completed</h2><span class="rcount full">${finished.length}</span></div>${finished.map((item, i) => row(item, i, finished, true)).join('')}</section>` : ''}
       ${total ? '' : '<p class="muted" style="text-align:center">Your list starts here.</p>'}
       <datalist id="sections">${sectionNames.map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
       ${addMode ? form(null) : '<button class="addpill" id="add-habit"><span aria-hidden="true">⊕</span> Add Habit</button>'}`;
@@ -627,7 +685,7 @@
     $('#done-editing')?.addEventListener('click', () => { editMode = false; editingId = null; render(); });
     $('#add-habit')?.addEventListener('click', () => { addMode = true; editMode = false; editingId = null; render(); $('#new-item')?.focus(); });
     document.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => { addMode = false; editingId = null; render(); });
-    const read = (formEl) => ({ label: formEl.querySelector('input[placeholder="Habit name"]').value, extra: { section: formEl.querySelector('[name=section]').value, tag: formEl.querySelector('[name=tag]').value, note: formEl.querySelector('[name=note]').value } });
+    const read = (formEl) => ({ label: formEl.querySelector('input[placeholder="Habit name"]').value, extra: { section: formEl.querySelector('[name=section]').value, tag: formEl.querySelector('[name=tag]').value, note: formEl.querySelector('[name=note]').value, goalMin: formEl.querySelector('[name=goalMin]').value } });
     if ($('#add-form')) $('#add-form').onsubmit = (event) => {
       event.preventDefault();
       const { label, extra } = read(event.target);
@@ -645,11 +703,28 @@
     document.querySelectorAll('[data-check]').forEach((b) => b.onclick = () => {
       const id = b.dataset.check;
       const becomesDone = !(list.completions[selectedDate] || []).includes(id);
-      const before = new Map([...document.querySelectorAll('.hcard[data-id]')].map((card) => [card.dataset.id, card.getBoundingClientRect()]));
+      const before = capturePositions();
       commit(toggleChecklistItem(state, key, selectedDate, id));
       if (becomesDone) playChime();
       animateMoves(before, id, becomesDone);
     });
+    document.querySelectorAll('[data-timer]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.timer;
+      const running = (list.timers || {})[id];
+      if (running) applyProgress(stopTimer(state, id, Date.now()), id, running.date);
+      else commit(startTimer(state, id, Date.now()));
+    });
+    document.querySelectorAll('[data-addmin]').forEach((b) => b.onclick = () => applyProgress(addProgress(state, selectedDate, b.dataset.addmin, CFG.timerStepMin * 60), b.dataset.addmin, selectedDate));
+    $('#log-entry')?.addEventListener('click', () => { journalOpen = true; render(); $('#journal-text')?.focus(); });
+    document.querySelectorAll('[data-jcancel]').forEach((b) => b.onclick = () => { journalOpen = false; render(); });
+    if ($('#journal-form')) $('#journal-form').onsubmit = (event) => {
+      event.preventDefault();
+      const text = $('#journal-text').value;
+      if (!text.trim()) return $('#journal-text').focus();
+      journalOpen = false;
+      commit(addJournal(state, selectedDate, text, Date.now()));
+    };
+    document.querySelectorAll('[data-jdel]').forEach((b) => b.onclick = () => { if (window.confirm('Delete this journal entry?')) commit(removeJournal(state, selectedDate, b.dataset.jdel)); });
     document.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { editingId = editingId === b.dataset.edit ? null : b.dataset.edit; render(); $('#edit-name')?.focus(); });
     document.querySelectorAll('[data-shift]').forEach((b) => b.onclick = () => {
       const next = copy(state);
@@ -670,6 +745,20 @@
       commit(next);
     });
   }
+
+  // Keep running timers ticking on screen (the real start time is saved, so a reload never loses one).
+  setInterval(() => {
+    const timers = state.lists.personal.timers || {};
+    document.querySelectorAll('[data-live]').forEach((el) => { const tm = timers[el.dataset.live]; if (tm) el.textContent = clock(Date.now() - tm.t); });
+    document.querySelectorAll('[data-prog]').forEach((el) => {
+      const tm = timers[el.dataset.prog];
+      if (!tm) return;
+      const secs = Number(el.dataset.base) + (Date.now() - tm.t) / 1000, goal = Number(el.dataset.goal);
+      el.textContent = `${Math.floor(secs / 60)} / ${goal} min`;
+      const bar = el.parentElement.querySelector('.hbar2 i');
+      if (bar) bar.style.width = `${Math.min(100, secs / 60 / goal * 100)}%`;
+    });
+  }, 1000);
 
   function shiftDate(delta) {
     const date = new Date(`${selectedDate}T12:00:00`);
@@ -826,6 +915,7 @@
       </div>
       ${weekStripHtml()}
       <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Summary" : `${formatDate(selectedDate, { weekday: 'long' })}'s Summary`}</h2><div class="rings">${rings}</div></section>
+      <h2 class="sec-title">Quick Log</h2>
       <div class="sublist">${SUB_ORDER.map((kind) => cards[kind]).join('')}</div>`;
 
     bindWeekStrip();

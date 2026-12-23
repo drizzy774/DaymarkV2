@@ -195,6 +195,15 @@ h1{font:700 40px/1.05 var(--sans);letter-spacing:-.02em;margin:8px 0 0;color:#ff
 .dhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}.dhead h3{margin:0;font-size:17px;font-weight:700;color:#fff}.dhead p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
 .cs-row{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:14px}.cs-score{font-size:44px;line-height:1;font-weight:700;color:#fff;letter-spacing:-.02em}
 .cs-meta{display:grid;gap:4px;text-align:right;font-size:13px;color:var(--muted)}.cs-meta b{color:#fff;font-weight:600}
+.habit-streak-slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 12px}
+.habit-streak-slot{min-width:0;display:flex;align-items:center;gap:6px;padding:8px;border-radius:var(--radius-sm);background:var(--glass-fill);border:1px solid var(--glass-border);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+.habit-streak-slot .hicon.xs{width:24px;height:24px;flex:none}
+.habit-streak-copy{display:grid;gap:2px;min-width:0;flex:1}
+.habit-streak-copy b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;line-height:1.2;color:#fff}
+.habit-streak-copy span{font-size:10px;line-height:1.2;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.habit-streak-picker{position:relative;width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:50%;color:var(--faint);font-size:12px}
+.habit-streak-picker:focus-within{outline:2px solid var(--accent-soft);outline-offset:2px;color:var(--ink)}
+.habit-streak-picker select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .hm{display:grid;gap:5px}.hm-row{display:grid;grid-template-columns:24px repeat(var(--cols),minmax(0,1fr));gap:var(--hm-gap,4px);align-items:center}
 .hm-cell{height:var(--hm-h,18px);border-radius:5px;background:var(--heat-0);width:100%;max-width:30px;justify-self:center}
 .hm-cell.l1{background:var(--heat-1)}.hm-cell.l2{background:var(--heat-2)}.hm-cell.l3{background:var(--heat-3)}.hm-cell.l4{background:var(--heat-4);box-shadow:0 0 8px var(--btn-glow)}.hm-cell.na{background:var(--heat-na)}
@@ -202,6 +211,16 @@ h1{font:700 40px/1.05 var(--sans);letter-spacing:-.02em;margin:8px 0 0;color:#ff
 .hm-legend{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:11px;color:var(--faint);margin-top:8px}.hm-legend i{width:12px;height:12px;border-radius:4px;display:block}
 .ax{fill:var(--chart-text);font-size:11px}.gl{stroke:var(--chart-grid)}
 .chart-card{padding:6px 16px 14px}.chart-card h3{margin:0}
+.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(210px,1fr));gap:8px;align-items:stretch}
+.chart-grid>.chart-card{min-width:0;height:100%;margin:0;padding:4px 8px 9px;display:flex;flex-direction:column}
+.chart-grid .chart-toggle{gap:6px;padding:8px 0}
+.chart-grid .hicon.sm{width:28px;height:28px;border-radius:10px}.chart-grid .hicon.sm svg{width:16px;height:16px}
+.chart-grid .ax{font-size:10px}
+.chart-grid .ct-text b{font-size:13px;line-height:1.2}.chart-grid .ct-text small{font-size:10px;line-height:1.25}
+.chart-grid .chev{width:16px;height:16px}
+.chart-grid .chart-body{display:flex;flex:1;min-width:0;flex-direction:column;padding-top:0}
+.chart-grid .chart-body svg{display:block;width:100%;height:auto}
+.chart-grid .legend{gap:4px 8px;font-size:9.5px;line-height:1.25}.chart-grid .legend i{width:7px;height:7px;margin-right:4px}
 .chart-toggle{width:100%;display:flex;align-items:center;gap:12px;border:0;background:none;text-align:left;padding:10px 0;cursor:pointer;color:inherit}
 .ct-text{flex:1;min-width:0}.ct-text b{display:block;font-size:17px;color:#fff}.ct-text small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;font-weight:400}
 .chev{width:20px;height:20px;flex:none;color:var(--muted);transition:transform .2s}.chev svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.chart-toggle[aria-expanded="true"] .chev{transform:rotate(90deg)}

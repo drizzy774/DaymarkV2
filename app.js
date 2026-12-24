@@ -367,7 +367,7 @@
       text: saveBlocked
         ? "Your saved data couldn't be read. It has been left alone, so nothing new will be saved until you restore a backup."
         : "Your saved data couldn't be read, so Day Mark started fresh. A copy of the old data was kept.",
-      actions: [{ label: 'Download copy', run: () => download(saved, `daymark-damaged-${localDateKey(new Date())}.txt`, 'text/plain') }]
+      actions: [{ label: 'Download copy', run: () => saveFile(saved, `daymark-damaged-${localDateKey(new Date())}.txt`, 'text/plain') }]
     };
   }
 
@@ -407,7 +407,16 @@
   function commit(next) { if (notice && notice.undo) notice = null; snapshot(next); next.savedAt = new Date().toISOString(); state = next; save(); render(); }
 
   // ---- Backup and restore ----
-  function download(text, name, type) {
+  // On iPhone and iPad, files go through the share sheet (Save to Files, AirDrop, Mail), because downloads are unreliable
+  // in home screen apps. Everywhere else they download. Returns false if the person cancels.
+  const onApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  async function saveFile(text, name, type) {
+    if (onApple && navigator.canShare) {
+      try {
+        const files = [new File([text], name, { type })];
+        if (navigator.canShare({ files })) { await navigator.share({ files }); return true; }
+      } catch (error) { if (error && error.name === 'AbortError') return false; }
+    }
     const url = URL.createObjectURL(new Blob([text], { type }));
     const link = document.createElement('a');
     link.href = url; link.download = name;
@@ -415,15 +424,47 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return true;
   }
 
-  function exportBackup() {
-    const now = new Date();
-    const next = copy(state);
-    next.lastBackup = now.toISOString();
-    commit(next);
-    download(JSON.stringify(makeBackup(state, now), null, 2), `daymark-backup-${localDateKey(now)}.json`, 'application/json');
+  async function exportBackup() {
+    const now = new Date(), lastBackup = now.toISOString();
+    const text = JSON.stringify(makeBackup({ ...state, lastBackup }, now), null, 2);
+    if (await saveFile(text, `daymark-backup-${localDateKey(now)}.json`, 'application/json')) commit({ ...copy(state), lastBackup });
   }
+
+  // ---- Dialogs in the app's own style, instead of the browser's pop-ups ----
+  // Resolves to true (or the typed text) when confirmed, and null when cancelled.
+  function ask({ title, text = '', ok = 'OK', cancel = 'Cancel', danger = false, input = null }) {
+    return new Promise((resolve) => {
+      const box = document.createElement('dialog');
+      box.className = 'dlg';
+      box.setAttribute('aria-labelledby', 'dlg-title');
+      box.innerHTML = `<form method="dialog" novalidate><h2 id="dlg-title">${escapeHtml(title)}</h2>${text ? `<p>${escapeHtml(text)}</p>` : ''}
+        ${input ? `<input aria-label="${escapeHtml(input.label || title)}" autocomplete="off" autocapitalize="off" ${input.number ? 'type="number" inputmode="numeric"' : 'type="text"'} value="${escapeHtml(input.value || '')}"><p class="dlg-error" role="alert" hidden></p>` : ''}
+        <div class="dlg-actions">${cancel ? `<button type="button" class="btn ghost" data-dlg="cancel">${escapeHtml(cancel)}</button>` : ''}<button type="submit" class="btn ${danger ? 'danger' : ''}" data-dlg="ok">${escapeHtml(ok)}</button></div></form>`;
+      const field = box.querySelector('input');
+      let answer = null;
+      box.querySelector('form').onsubmit = (event) => {
+        const problem = field && input.check ? input.check(field.value) : '';
+        if (problem) {
+          event.preventDefault();
+          const error = box.querySelector('.dlg-error');
+          error.textContent = problem; error.hidden = false;
+          field.focus();
+          return;
+        }
+        answer = field ? field.value : true;
+      };
+      if (cancel) box.querySelector('[data-dlg=cancel]').onclick = () => box.close();
+      box.onclick = (event) => { if (event.target === box) box.close(); }; // a tap outside cancels
+      box.onclose = () => { box.remove(); resolve(answer); };
+      document.body.appendChild(box);
+      box.showModal();
+      if (field) { field.select(); field.oninput = () => { box.querySelector('.dlg-error').hidden = true; }; }
+    });
+  }
+  const tell = (title, text) => ask({ title, text, cancel: '' });
 
   function importBackup() {
     const input = document.createElement('input');
@@ -432,11 +473,11 @@
       const file = input.files[0];
       if (!file) return;
       let next;
-      try { next = readBackup(await file.text()); } catch (_) { window.alert("That file isn't a Day Mark backup, or it's damaged. Nothing was changed."); return; }
+      try { next = readBackup(await file.text()); } catch (_) { tell("Couldn't open that file", "It isn't a Day Mark backup, or it's damaged. Nothing was changed."); return; }
       const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
       const size = (s) => count(s.lists.personal.items.length, 'habit');
       const days = Object.values(next.lists.personal.completions).filter((ids) => ids.length).length;
-      if (!window.confirm(`This backup has ${size(next)} and ${count(days, 'day')} of habit history.\n\nIt will replace everything in the app now (${size(state)}, plus your substance log, journal and profile). Continue?`)) return;
+      if (!await ask({ title: 'Replace your data?', text: `This backup has ${size(next)} and ${count(days, 'day')} of history. It replaces everything in the app now (${size(state)}, plus your substance log, journal and profile).`, ok: 'Replace' })) return;
       const before = state;
       if (state.profile && !next.profile) next.profile = state.profile; // older backups have no profile
       if (replaceState(next)) { notice = { undo: true, actions: [{ label: 'Undo', run: () => { if (replaceState(before)) notice = null; } }] }; render(); }
@@ -448,7 +489,7 @@
     const before = state, wasBlocked = saveBlocked;
     try { snapshot(next); state = next; saveBlocked = false; save(); } catch (_) {
       state = before; saveBlocked = wasBlocked;
-      window.alert("There isn't enough storage to save that. Nothing was changed.");
+      tell('Not enough storage', 'Nothing was changed.');
       return false;
     }
     selectedDate = localDateKey(new Date());
@@ -510,8 +551,10 @@
         event.stopPropagation();
         menuOpen = false;
         if (button.dataset.dataMenu === 'customize') { DayMarkGraphs.setEditing(true); render(); }
-        else if (window.confirm('Reset the Data tab card order to default?')) { const next = copy(state); delete next.dataPrefs; commit(next); }
-        else render();
+        else {
+          render();
+          ask({ title: 'Reset the Data tab?', text: 'Card order and streak picks go back to default.', ok: 'Reset' }).then((yes) => { if (!yes) return; const next = copy(state); delete next.dataPrefs; commit(next); });
+        }
       });
       return;
     }
@@ -838,7 +881,7 @@
       event.preventDefault();
       const { label, extra, noDays } = read(event.target);
       if (!label.trim()) return $('#new-item').focus();
-      if (noDays) return window.alert('Pick at least one day.');
+      if (noDays) return tell('Pick at least one day');
       addMode = false;
       commit(addChecklistItem(state, key, label, undefined, extra));
     };
@@ -846,7 +889,7 @@
       event.preventDefault();
       const { label, extra, noDays } = read(event.target);
       if (!label.trim()) return $('#edit-name').focus();
-      if (noDays) return window.alert('Pick at least one day.');
+      if (noDays) return tell('Pick at least one day');
       const id = event.target.dataset.id; editingId = null;
       commit(updateChecklistItem(state, key, id, label, extra));
     };
@@ -874,7 +917,7 @@
       journalOpen = false;
       commit(addJournal(state, selectedDate, text, Date.now()));
     };
-    document.querySelectorAll('[data-jdel]').forEach((b) => b.onclick = () => { if (window.confirm('Delete this journal entry?')) commit(removeJournal(state, selectedDate, b.dataset.jdel)); });
+    document.querySelectorAll('[data-jdel]').forEach((b) => b.onclick = async () => { if (await ask({ title: 'Delete this entry?', ok: 'Delete', danger: true })) commit(removeJournal(state, selectedDate, b.dataset.jdel)); });
     document.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => { editingId = editingId === b.dataset.edit ? null : b.dataset.edit; render(); $('#edit-name')?.focus(); });
     document.querySelectorAll('[data-shift]').forEach((b) => b.onclick = () => {
       const next = copy(state);
@@ -887,8 +930,8 @@
       [items[a], items[c]] = [other, item];
       commit(next);
     });
-    document.querySelectorAll('[data-delete]').forEach((b) => b.onclick = () => {
-      if (!window.confirm('Delete this habit? Past days keep their history.')) return;
+    document.querySelectorAll('[data-delete]').forEach((b) => b.onclick = async () => {
+      if (!await ask({ title: 'Delete this habit?', text: 'Past days keep their history.', ok: 'Delete', danger: true })) return;
       const next = copy(state);
       DayMarkGraphs.keepPast(next.lists[key], next.lists[key].items.find((item) => item.id === b.dataset.delete), todayKey);
       next.lists[key].items = next.lists[key].items.filter((item) => item.id !== b.dataset.delete);
@@ -1013,19 +1056,19 @@
       if (remove) remove.closest('.brow').remove();
       if (!add) return;
       const card = add.closest('[data-kind]'), box = card.querySelector('.brows');
-      if (box.children.length >= MAX_BUTTONS) { window.alert(`You can have up to ${MAX_BUTTONS} buttons here.`); return; }
+      if (box.children.length >= MAX_BUTTONS) { tell(`You can have up to ${MAX_BUTTONS} buttons here`); return; }
       box.insertAdjacentHTML('beforeend', row(card.dataset.kind));
       box.lastElementChild.querySelector('input').focus();
     };
     $('#buttons-cancel').onclick = () => { close(); render(); };
-    $('#buttons-reset').onclick = () => {
-      if (!window.confirm('Go back to the default buttons and targets? Your history stays the same.')) return;
+    $('#buttons-reset').onclick = async () => {
+      if (!await ask({ title: 'Use the default buttons and targets?', text: 'Your history stays the same.', ok: 'Use defaults' })) return;
       const next = copy(state); delete next.settings; close(); commit(next);
     };
     form.onsubmit = (event) => {
       event.preventDefault();
       const goals = {}, presets = {};
-      const stop = (input, message) => { window.alert(message); input.focus(); };
+      const stop = (input, message) => { tell(message).then(() => input.focus()); };
       const whole = (input, min, max) => { const n = Number(input.value); return input.value.trim() !== '' && Number.isInteger(n) && n >= min && n <= max ? n : null; };
       for (const card of form.querySelectorAll('[data-kind]')) {
         const kind = card.dataset.kind, name = SUB_UI[kind].title;
@@ -1124,12 +1167,12 @@
       const [kind, i] = b.dataset.preset.split(':');
       commit(logSubstance(state, selectedDate, kind, { ...presetsOf(kind)[Number(i)], t: stamp() }));
     });
-    document.querySelectorAll('[data-custom]').forEach((b) => b.onclick = () => {
+    document.querySelectorAll('[data-custom]').forEach((b) => b.onclick = async () => {
       const kind = b.dataset.custom, cfg = SUB_UI[kind].custom;
-      const raw = window.prompt(cfg.ask, cfg.def);
+      const amountOf = (text) => Math.round(Number(String(text).replace(',', '.')));
+      const raw = await ask({ title: cfg.ask, ok: 'Add', input: { value: cfg.def, number: true, check: (text) => { const n = amountOf(text); return n > 0 && n <= cfg.max ? '' : `Enter a whole number from 1 to ${cfg.max}.`; } } });
       if (raw === null) return;
-      const n = Math.round(Number(String(raw).replace(',', '.')));
-      if (!(n > 0) || n > cfg.max) { window.alert(`Enter a whole number from 1 to ${cfg.max}.`); return; }
+      const n = amountOf(raw);
       const entry = cfg.unit === 'mg' ? { label: cfg.label, mg: n } : { label: cfg.label, item: cfg.item, amount: n };
       commit(logSubstance(state, selectedDate, kind, { ...entry, t: stamp() }));
     });
@@ -1190,7 +1233,7 @@
       const file = input.files[0];
       if (!file) return;
       const url = URL.createObjectURL(file), image = new Image();
-      image.onerror = () => { URL.revokeObjectURL(url); window.alert("That picture couldn't be opened. Try a JPG or PNG."); };
+      image.onerror = () => { URL.revokeObjectURL(url); tell("Couldn't open that picture", 'Try a JPG or PNG.'); };
       image.onload = () => {
         const side = Math.min(image.naturalWidth, image.naturalHeight), canvas = document.createElement('canvas');
         canvas.width = 256; canvas.height = 256;
@@ -1199,17 +1242,20 @@
         ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
         URL.revokeObjectURL(url);
         const before = state;
-        try { commit(withProfile({ photo: canvas.toDataURL('image/jpeg', 0.85) })); } catch (_) { state = before; render(); window.alert("There isn't enough storage to save that picture."); }
+        try { commit(withProfile({ photo: canvas.toDataURL('image/jpeg', 0.85) })); } catch (_) { state = before; render(); tell('Not enough storage to save that picture'); }
       };
       image.src = url;
     };
     input.click();
   }
 
-  function deleteEverything() {
-    const typed = window.prompt("This permanently deletes your habits, history, substance log, journal and profile from this device. It can't be undone, so export a backup first if you might want them back.\n\nType DELETE to confirm.");
+  async function deleteEverything() {
+    const typed = await ask({
+      title: 'Delete everything?', ok: 'Delete', danger: true,
+      text: "This permanently deletes your habits, history, substance log, journal and profile from this device. It can't be undone, so export a backup first if you might want them back. Type DELETE to confirm.",
+      input: { label: 'Type DELETE to confirm', check: (text) => (text.trim().toUpperCase() === 'DELETE' ? '' : 'Type DELETE to confirm.') }
+    });
     if (typed === null) return;
-    if (typed.trim().toUpperCase() !== 'DELETE') { window.alert('Nothing was deleted.'); return; }
     if (!demo) Object.keys(localStorage).filter((name) => name.startsWith(STORAGE_KEY)).forEach((name) => localStorage.removeItem(name)); // includes copies kept of damaged saves
     if (replaceState(createInitialState())) notice = { text: 'Everything was deleted.', actions: [] };
     render();
@@ -1283,7 +1329,11 @@
   document.addEventListener('visibilitychange', checkDay);
   setInterval(checkDay, 30000);
 
-  document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => { selectedTab = button.dataset.tab; editMode = false; addMode = false; editingId = null; goalOpen = false; editingButtons = false; DayMarkGraphs.setEditing(false); menuOpen = false; render(); }));
+  document.querySelectorAll('[data-tab]').forEach((button) => button.addEventListener('click', () => {
+    if (selectedTab === button.dataset.tab && window.scrollY > 0) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } // tapping the open tab goes back to the top
+    selectedTab = button.dataset.tab; editMode = false; addMode = false; editingId = null; goalOpen = false; editingButtons = false; DayMarkGraphs.setEditing(false); menuOpen = false; render();
+    window.scrollTo(0, 0);
+  }));
 
   // Swipe left or right to change tabs (tapping the tab bar still works).
   (function enableSwipe() {
@@ -1314,4 +1364,10 @@
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menuOpen) closeMenu(true); });
   snapshot(state); save();
   render();
+
+  // Offline use, and a request that the browser not clear saved data to free up space. Needs a real web address.
+  if (root.location.protocol.startsWith('http')) {
+    if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (!demo && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

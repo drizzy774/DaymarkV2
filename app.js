@@ -673,8 +673,6 @@
   }
   const routineRank = (name) => (/morning|wake|sunrise/i.test(name) ? 0 : /afternoon|midday|noon/i.test(name) ? 1 : /evening|night|bed|wind/i.test(name) ? 2 : 3);
   const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3-1.5 4.5-3 6.5S6.5 13 8 16.5C9 19 10.8 20.5 12 20.5c3.5 0 6-2.7 6-6 0-3-1.8-4.5-3-6-.5 1.5-1.5 2.5-2.5 2.5C13.5 8.5 13.5 5 12 3z"/></svg>';
-  const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
-  const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>';
   const STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
   const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
@@ -703,7 +701,7 @@
     const { done: completed, total } = dayCount(list, selectedDate);
     const hasHabits = list.items.length > 0;
     const needed = stillNeeded(list, selectedDate);
-    // Off today: not scheduled, already done enough times this week, or added after this day. Still tickable.
+    // Not due: not scheduled, already done enough times this week, or added after this day. Still tickable.
     const isOff = (item) => !canCount(list, item, selectedDate) || (!!item.perWeek && weekCount(list, item, selectedDate) >= item.perWeek);
     const pctDone = total ? completed / total * 100 : 0;
     const st = streaks(list);
@@ -719,13 +717,8 @@
       const k = localDateKey(d);
       const future = k > todayKey, isSel = k === selectedDate, full = !future && isStreakDay(list, k);
       const dot = k === todayKey ? 'now' : future ? 'ghost' : full ? 'on' : '';
-      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${future ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}${full ? ', streak day' : ''}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}<i class="wdot ${dot}" aria-hidden="true"></i></button>`;
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${future ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}${full ? ', streak day' : ''}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b><i class="wdot ${dot}" aria-hidden="true"></i></button>`;
     }).join('');
-    const weekDots = week.map((d, i) => {
-      const k = localDateKey(d);
-      return `<span class="wkc ${k <= todayKey && isStreakDay(list, k) ? 'on' : ''}">${letters[i]}</span>`;
-    }).join('');
-
     // routines: habits grouped by section, standard routines in time-of-day order
     const open = list.items.filter((item) => !done.includes(item.id));
     const pool = editMode ? list.items : open.filter((item) => !isOff(item));
@@ -739,32 +732,24 @@
     });
     routines.sort((a, b) => routineRank(a.name) - routineRank(b.name));
     const finished = editMode ? [] : list.items.filter((item) => done.includes(item.id));
-    const nextUp = routines.flatMap((g) => g.items)[0];
 
-    const message = !hasHabits ? 'Add your first habit below.'
-      : !total ? (list.items.some((item) => existedOn(item, selectedDate)) ? "Nothing is due. Rest days don't break your streak." : 'You had no habits set up on this day.')
-      : completed === total ? 'All habits done. Great work!'
-      : `${completed} of ${total} habits completed ${isToday ? 'today' : 'that day'} · ${needed ? `${needed} more for ${isToday ? 'your streak' : 'a streak day'}` : 'Streak goal met'}`;
-    const chip = !hasHabits ? `${SPARK}<span>Add your first habit to begin</span>`
-      : total && completed === total ? `${SPARK}<span><b>All done</b> · Your streak is safe</span>`
-      : nextUp ? `${ARROW}<span><b>Next up</b> · ${escapeHtml(nextUp.label)}</span>`
-      : `${SPARK}<span>${total ? 'Everything still on your list is done' : 'Nothing left to do'}</span>`;
-    const dateChip = `${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}`;
-    const title = isToday ? "Today's Focus" : `${formatDate(selectedDate, { weekday: 'long' })}'s Focus`;
+    const status = !total ? (list.items.some((item) => existedOn(item, selectedDate)) ? 'Rest day' : 'No habits yet')
+      : completed === total ? 'All done' : needed ? `${needed} more to go` : 'Goal met';
+    const dateChip = formatDate(selectedDate, { month: 'short', day: 'numeric' });
     const sectionNames = [...new Set([...CFG.routineNames, ...list.items.map((i) => i.section).filter(Boolean)])];
 
     const repeatOf = (item) => (item && item.perWeek ? 'week' : item && item.days ? 'days' : 'daily');
     const form = (item) => `<form class="hform" id="${item ? 'edit-form' : 'add-form'}" data-id="${item ? escapeHtml(item.id) : ''}">
         <input id="${item ? 'edit-name' : 'new-item'}" maxlength="70" placeholder="Habit name" aria-label="Habit name" autocomplete="off" value="${item ? escapeHtml(item.label) : ''}">
-        <div class="row2"><input name="section" list="sections" maxlength="40" placeholder="Routine (Morning Routine…)" aria-label="Routine" value="${item ? escapeHtml(item.section || '') : ''}"><input name="tag" maxlength="40" placeholder="Tag (Health…)" aria-label="Tag" value="${item ? escapeHtml(item.tag || '') : ''}"></div>
-        <div class="row2"><input name="goalMin" type="number" inputmode="numeric" min="1" max="600" placeholder="Target minutes (optional)" aria-label="Target minutes" value="${item && item.goalMin ? item.goalMin : ''}"><input name="note" maxlength="40" placeholder="Note (1 capsule…)" aria-label="Note" value="${item ? escapeHtml(item.note || '') : ''}"></div>
+        <div class="row2"><input name="section" list="sections" maxlength="40" placeholder="Routine" aria-label="Routine" value="${item ? escapeHtml(item.section || '') : ''}"><input name="tag" maxlength="40" placeholder="Tag" aria-label="Tag" value="${item ? escapeHtml(item.tag || '') : ''}"></div>
+        <div class="row2"><input name="goalMin" type="number" inputmode="numeric" min="1" max="600" placeholder="Minutes" aria-label="Target minutes" value="${item && item.goalMin ? item.goalMin : ''}"><input name="note" maxlength="40" placeholder="Note" aria-label="Note" value="${item ? escapeHtml(item.note || '') : ''}"></div>
         <div class="sched"><select name="repeat" class="dose-select" aria-label="How often">${[['daily', 'Every day'], ['days', 'Certain days'], ['week', 'Times per week']].map(([v, t]) => `<option value="${v}" ${v === repeatOf(item) ? 'selected' : ''}>${t}</option>`).join('')}</select>
           <div class="daypick" data-for="days" role="group" aria-label="Days" ${repeatOf(item) === 'days' ? '' : 'hidden'}>${DayMarkGraphs.WEEKDAYS.map((name, d) => `<label><input type="checkbox" name="day" value="${d}" aria-label="${name}" ${item && item.days && item.days.includes(d) ? 'checked' : ''}><span>${letters[d]}</span></label>`).join('')}</div>
-          <label class="perweek" data-for="week" ${repeatOf(item) === 'week' ? '' : 'hidden'}><select name="perWeek" class="dose-select" aria-label="Times per week">${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n === ((item && item.perWeek) || 3) ? 'selected' : ''}>${n}</option>`).join('')}</select><span>times a week, on any days</span></label></div>
+          <label class="perweek" data-for="week" ${repeatOf(item) === 'week' ? '' : 'hidden'}><select name="perWeek" class="dose-select" aria-label="Times per week">${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n === ((item && item.perWeek) || 3) ? 'selected' : ''}>${n}</option>`).join('')}</select><span>times a week</span></label></div>
         <div class="actions"><button type="button" class="cancel" data-cancel>Cancel</button><button type="submit" class="save">${item ? 'Save' : 'Add habit'}</button></div>
       </form>`;
 
-    const row = (item, index, peers, inCompleted) => {
+    const row = (item, index, peers) => {
       const checked = done.includes(item.id);
       const name = escapeHtml(item.label);
       const id = escapeHtml(item.id);
@@ -776,15 +761,20 @@
       const edit = editMode
         ? `<div class="hedit"><button class="reorder" data-shift="-1" data-id="${id}" aria-label="Move ${name} up" ${index === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-shift="1" data-id="${id}" aria-label="Move ${name} down" ${index === peers.length - 1 ? 'disabled' : ''}>↓</button><button class="reorder" data-edit="${id}" aria-label="Edit ${name}">✎</button><button class="delete-item" data-delete="${id}" aria-label="Delete ${name}">×</button></div>`
         : '';
-      const note = !editMode && item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '';
-      const where = inCompleted && item.section ? `${escapeHtml(item.section)} · ` : '';
+      const note = !editMode && !checked && item.note ? `<span class="hnote">${escapeHtml(item.note)}</span>` : '';
+      const facts = [
+        item.perWeek || item.days ? scheduleText(list, item, selectedDate) : '',
+        streak.n ? `<span aria-label="${streak.long}">🔥 ${streak.short}</span>` : '',
+        !existedOn(item, selectedDate) || (checked && !canCount(list, item, selectedDate)) ? 'Not counted' : ''
+      ].filter(Boolean).join(' · ');
+      const meta = editMode ? '' : checked ? (facts.endsWith('Not counted') ? 'Not counted' : '') : `${facts}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}`;
       const extra = goal && !editMode && !checked
         ? `<div class="hextra"><div class="hprog"><div class="hbar2"><i style="width:${Math.min(100, secs / 60 / goal * 100)}%"></i></div><span class="hmin" data-prog="${id}" data-base="${secs}" data-goal="${goal}">${Math.floor(secs / 60)} / ${goal} min</span></div>
-            <div class="hbtns"><button class="mini ${running ? 'run' : ''}" data-timer="${id}" ${!isToday && !running ? 'disabled' : ''}>${running ? `${STOP}Stop <span data-live="${id}">${clock(Date.now() - running.t)}</span>` : `${PLAY}Start Timer`}</button><button class="mini" data-addmin="${id}">+${CFG.timerStepMin}m</button></div></div>`
+            <div class="hbtns"><button class="mini ${running ? 'run' : ''}" data-timer="${id}" ${!isToday && !running ? 'disabled' : ''}>${running ? `${STOP}Stop <span data-live="${id}">${clock(Date.now() - running.t)}</span>` : `${PLAY}Start`}</button><button class="mini" data-addmin="${id}">+${CFG.timerStepMin}m</button></div></div>`
         : '';
       return `<div class="hcard tone-${look.tone} ${checked ? 'checked' : ''} ${editMode ? 'editing' : ''}" data-id="${id}">
           <div class="hline"><button class="htoggle" data-check="${id}" aria-pressed="${checked}" aria-label="${checked ? 'Mark incomplete' : 'Mark complete'}: ${name}"><span class="hicon" aria-hidden="true">${look.inner}</span>
-            <span class="htext"><span class="hrow"><span class="hname2">${name}</span>${note}</span><span class="hmeta">${where}${scheduleText(list, item, selectedDate)}${streak.n ? ` · ${streak.long}` : ''}${!existedOn(item, selectedDate) ? ' · Added later, not counted' : checked && !canCount(list, item, selectedDate) ? ' · Extra, not counted' : ''}${item.tag ? ` <i class="tag">${escapeHtml(item.tag)}</i>` : ''}</span></span><span class="hcircle">${checked ? '✓' : ''}</span></button>
+            <span class="htext"><span class="hrow"><span class="hname2">${name}</span>${note}</span>${meta ? `<span class="hmeta">${meta}</span>` : ''}</span><span class="hcircle">${checked ? '✓' : ''}</span></button>
           ${edit}</div>${extra}</div>${editingId === item.id ? form(item) : ''}`;
     };
 
@@ -792,36 +782,32 @@
       const look = routineLook(g.name);
       const members = list.items.filter((i) => (i.section || 'Habits') === g.name && scoredOn(list, i, selectedDate));
       const dn = members.filter((i) => done.includes(i.id)).length;
-      return `<section class="rcard" aria-label="${escapeHtml(g.name)}"><div class="rhead"><span class="hicon sm tone-${look.tone}" aria-hidden="true">${look.icon}</span><h2>${escapeHtml(g.name)}</h2>${members.length ? `<span class="rcount ${dn === members.length ? 'full' : ''}">${dn}/${members.length}</span>` : ''}</div>${g.items.map((item, i) => row(item, i, g.items, false)).join('')}</section>`;
+      return `<section class="rcard" aria-label="${escapeHtml(g.name)}"><div class="rhead"><span class="hicon sm tone-${look.tone}" aria-hidden="true">${look.icon}</span><h2>${escapeHtml(g.name)}</h2>${members.length ? `<span class="rcount ${dn === members.length ? 'full' : ''}">${dn}/${members.length}</span>` : ''}</div>${g.items.map((item, i) => row(item, i, g.items)).join('')}</section>`;
     };
 
     const entries = (state.journal || {})[selectedDate] || [];
     const stampOf = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const journalCard = `<section class="rcard jcard" aria-label="Journal"><div class="rhead"><span class="hicon sm tone-pink" aria-hidden="true">${glyph('pen')}</span><h2>Journal</h2><span class="rcount">${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}</span></div>
-        ${entries.length ? `<div class="jentries">${entries.slice(-3).reverse().map((e) => `<div class="jentry"><div style="flex:1;min-width:0"><small>${stampOf(e.t)}</small><p>${escapeHtml(e.text)}</p></div><button class="delete-item" data-jdel="${escapeHtml(e.id)}" aria-label="Delete journal entry">×</button></div>`).join('')}</div>` : '<p class="jbody">How did the day go? Capture a thought, a win, or something to change.</p>'}
-        ${journalOpen ? `<form class="jform" id="journal-form"><textarea id="journal-text" maxlength="2000" placeholder="Write an entry…" aria-label="Journal entry"></textarea><div class="jactions"><button type="button" class="btn ghost" data-jcancel>Cancel</button><button type="submit" class="btn">Save entry</button></div></form>` : '<button class="btn jlog" id="log-entry">Log Entry</button>'}</section>`;
+    const journalCard = `<section class="rcard jcard" aria-label="Journal"><div class="rhead"><span class="hicon sm tone-pink" aria-hidden="true">${glyph('pen')}</span><h2>Journal</h2>${journalOpen ? '' : '<button class="mini" id="log-entry">Write</button>'}</div>
+        ${entries.length ? `<div class="jentries">${[...entries].reverse().map((e) => `<div class="jentry"><div style="flex:1;min-width:0"><small>${stampOf(e.t)}</small><p>${escapeHtml(e.text)}</p></div><button class="delete-item" data-jdel="${escapeHtml(e.id)}" aria-label="Delete journal entry">×</button></div>`).join('')}</div>` : ''}
+        ${journalOpen ? `<form class="jform" id="journal-form"><textarea id="journal-text" maxlength="2000" placeholder="Write an entry…" aria-label="Journal entry"></textarea><div class="jactions"><button type="button" class="btn ghost" data-jcancel>Cancel</button><button type="submit" class="btn">Save</button></div></form>` : ''}</section>`;
 
     $('#screen').innerHTML = `
       <div class="screen-head">
-        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
         <div class="titlerow"><h1>Personal</h1><span class="datechip">${dateChip}</span></div>
       </div>
       <div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${strip}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>
-      <section class="focus" aria-label="${title}">
-        <div class="fhead"><h2>${title}</h2><p class="fmsg">${message}</p></div>
+      ${hasHabits ? `<section class="focus" aria-label="Progress">
         <div class="fgrid">
-          <div class="ring" role="img" aria-label="${completed} of ${total} habits done, ${Math.round(pctDone)} percent"><svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ring-a)"/><stop offset=".55" style="stop-color:var(--ring-b)"/><stop offset="1" style="stop-color:var(--ring-c)"/></linearGradient></defs><circle class="rtrack" cx="50" cy="50" r="41" fill="none" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed}/${total}<i>${Math.round(pctDone)}%</i></span></div>
-          <div class="fbody streakbox"><div class="sbrow"><span class="flame">${FLAME}</span><div><b>${st.current} Day Streak</b><small>Best: ${st.best} ${st.best === 1 ? 'day' : 'days'}</small><small>Goal: ${streakGoal(list)}%</small></div></div><div class="wkcircles" aria-hidden="true">${weekDots}</div></div>
+          <div class="ring" role="img" aria-label="${completed} of ${total} habits done, ${Math.round(pctDone)} percent"><svg viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ring-a)"/><stop offset=".55" style="stop-color:var(--ring-b)"/><stop offset="1" style="stop-color:var(--ring-c)"/></linearGradient></defs><circle class="rtrack" cx="50" cy="50" r="41" fill="none" stroke-width="9"/><circle cx="50" cy="50" r="41" fill="none" stroke="url(#ringGrad)" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pctDone, 0.01)} 100" transform="rotate(-90 50 50)"/></svg><span>${completed}/${total}</span></div>
+          <div class="sbrow"><span class="flame">${FLAME}</span><div><b>${st.current} day streak</b><small>Best ${st.best}</small>${status ? `<small class="${needed || !total ? '' : 'met'}">${status}</small>` : ''}</div></div>
         </div>
-        <div class="fchip">${chip}</div>
-      </section>
-      ${goalOpen ? `<section class="glass goalcard" aria-label="Streak goal"><h2>Streak goal</h2><p>A day keeps your streak going when you finish at least this share of what was due.</p><select id="streak-goal" class="dose-select" aria-label="Share of habits needed">${[...new Set([50, 60, 70, 80, 90, 100, streakGoal(list)])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${n === streakGoal(list) ? 'selected' : ''}>${n}%${n === 100 ? ' (every habit)' : ''}</option>`).join('')}</select><p>Changing this also updates past days.</p><button class="text-button" id="goal-done">Done</button></section>` : ''}
-      ${editMode ? '<div class="list-summary"><span>Editing list</span><button id="done-editing" class="text-button">Done</button></div>' : ''}
+      </section>` : ''}
+      ${goalOpen ? `<section class="glass goalcard" aria-label="Streak goal"><h2>Streak goal</h2><p>How much of a day's habits to finish. Also changes past days.</p><select id="streak-goal" class="dose-select" aria-label="Share of habits needed">${[...new Set([50, 60, 70, 80, 90, 100, streakGoal(list)])].sort((x, y) => x - y).map((n) => `<option value="${n}" ${n === streakGoal(list) ? 'selected' : ''}>${n}%${n === 100 ? ' (every habit)' : ''}</option>`).join('')}</select><button class="text-button" id="goal-done">Done</button></section>` : ''}
+      ${editMode ? '<div class="list-summary"><span></span><button id="done-editing" class="text-button">Done</button></div>' : ''}
       ${routines.map(routineCard).join('')}
-      ${off.length ? `<section class="rcard offcard" aria-label="Off ${isToday ? 'today' : 'that day'}"><div class="rhead"><span class="hicon sm tone-blue" aria-hidden="true">${glyph('moon')}</span><h2>Off ${isToday ? 'today' : 'that day'}</h2></div>${off.map((item, i) => row(item, i, off, true)).join('')}</section>` : ''}
+      ${off.length ? `<section class="rcard offcard" aria-label="Not due"><div class="rhead"><span class="hicon sm tone-blue" aria-hidden="true">${glyph('moon')}</span><h2>Not due</h2></div>${off.map((item, i) => row(item, i, off)).join('')}</section>` : ''}
       ${editMode ? '' : journalCard}
-      ${finished.length ? `<section class="rcard completed-section" aria-label="Completed"><div class="rhead"><span class="hicon sm tone-green" aria-hidden="true">${glyph('check')}</span><h2>Completed</h2><span class="rcount full">${finished.length}</span></div>${finished.map((item, i) => row(item, i, finished, true)).join('')}</section>` : ''}
-      ${hasHabits ? '' : '<p class="muted" style="text-align:center">Your list starts here.</p>'}
+      ${finished.length ? `<section class="rcard completed-section" aria-label="Completed"><div class="rhead"><span class="hicon sm tone-green" aria-hidden="true">${glyph('check')}</span><h2>Completed</h2><span class="rcount full">${finished.length}</span></div>${finished.map((item, i) => row(item, i, finished)).join('')}</section>` : ''}
       <datalist id="sections">${sectionNames.map((n) => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
       ${addMode ? form(null) : '<button class="addpill" id="add-habit"><span aria-hidden="true">⊕</span> Add Habit</button>'}`;
 
@@ -936,7 +922,7 @@
     const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; }).map((d, i) => {
       const k = localDateKey(d);
       const isSel = k === selectedDate;
-      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${k > todayKey ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b>${isSel && k === todayKey ? '<span class="sub">Today</span>' : ''}<i class="wdot ${k === todayKey ? 'now' : 'ghost'}" aria-hidden="true"></i></button>`;
+      return `<button class="wd ${isSel ? 'sel' : ''}" data-day="${k}" ${k > todayKey ? 'disabled' : ''} aria-label="${escapeHtml(formatDate(k))}" aria-pressed="${isSel}"><small>${letters[i]}</small><b>${d.getDate()}</b><i class="wdot ${k === todayKey ? 'now' : 'ghost'}" aria-hidden="true"></i></button>`;
     }).join('');
     return `<div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${days}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>`;
   }
@@ -1007,7 +993,7 @@
   function renderButtonEditor() {
     const goals = goalsOf(state);
     const row = (kind, p) => `<div class="brow" data-item="${escapeHtml((p && p.item) || '')}"><input name="label" maxlength="20" placeholder="Name" aria-label="Button name" autocomplete="off" value="${p ? escapeHtml(p.label) : ''}"><input name="amount" type="number" inputmode="numeric" min="1" max="${MAX_AMOUNT[kind]}" placeholder="0" aria-label="Amount in ${UNIT[kind]}" value="${p ? Number(p.mg || p.amount) : ''}"><span>${UNIT[kind]}</span><button type="button" class="delete-item" data-remove aria-label="Remove button">×</button></div>`;
-    $('#screen').innerHTML = `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> SUBSTANCE</div><h1>Buttons &amp; targets</h1></div>
+    $('#screen').innerHTML = `<div class="screen-head"><h1>Buttons &amp; targets</h1></div>
       <form id="button-form" novalidate><div class="sublist">${SUB_ORDER.map((kind) => `<section class="subcard ${SUB_UI[kind].cls}" data-kind="${kind}" aria-label="${SUB_UI[kind].title}">
         <div class="sc-head"><span class="hicon" aria-hidden="true">${SUB_UI[kind].icon}</span><div class="sc-title"><h2>${SUB_UI[kind].title}</h2></div></div>
         <label class="brow target"><span>Daily target</span><input name="target" type="number" inputmode="numeric" min="0" max="${MAX_TARGET[kind]}" aria-label="${SUB_UI[kind].title} daily target in ${UNIT[kind]}" value="${goals[kind]}"><span>${UNIT[kind]}</span></label>
@@ -1080,68 +1066,53 @@
       if (minutes < 60) return `${minutes}m ago`;
       return `${Math.floor(minutes / 60)}h ago`;
     };
-    const lastEntry = (kind) => { const list = subEntries(sub, selectedDate, kind); return list[list.length - 1]; };
-    const plural = (n, one, many) => (n === 1 ? one : many);
     const goal = goalsOf(state);
     const share = (kind) => (goal[kind] ? totals[kind] / goal[kind] : totals[kind] ? 1 : 0); // a target of 0 fills the ring at the first entry
 
     // --- summary rings ---
-    const rings = [
-      { kind: 'drinks', name: 'Drinks', value: totals.drinks, frac: share('drinks'), over: totals.drinks > goal.drinks, text: `${totals.drinks} standard ${plural(totals.drinks, 'unit', 'units')}` },
-      { kind: 'nicotine', name: 'Nicotine', value: totals.nicotine, frac: share('nicotine'), over: false, text: `${totals.nicotine} ${plural(totals.nicotine, 'unit', 'units')}` },
-      { kind: 'caffeine', name: 'Caffeine', value: totals.caffeine, frac: share('caffeine'), over: totals.caffeine > goal.caffeine, text: totals.caffeine ? `${totals.caffeine} / ${goal.caffeine} mg` : '0 mg' },
-      { kind: 'weed', name: 'Weed', value: totals.weed, frac: share('weed'), over: false, text: `${totals.weed} mg` }
-    ].map((r) => {
+    const over = (kind) => totals[kind] > goal[kind];
+    const ofTarget = (kind) => `${totals[kind].toLocaleString()} / ${goal[kind].toLocaleString()}${isMg(kind) ? ' mg' : ''}`;
+    const rings = ['drinks', 'nicotine', 'caffeine', 'weed'].map((kind) => {
+      const r = { kind, name: SUB_UI[kind].title, value: totals[kind], frac: share(kind), over: over(kind), text: ofTarget(kind) };
       const on = r.value > 0;
       const pct = Math.min(1, r.frac) * 100;
-      const last = on ? lastEntry(r.kind) : null;
       const id = `rg-${r.kind}`;
       return `<div class="rgitem"><div class="rg ${SUB_UI[r.kind].cls} ${on ? 'on' : 'zero'} ${r.over ? 'over' : ''}" role="img" aria-label="${r.name}: ${escapeHtml(r.text)}"><svg viewBox="0 0 64 64"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--ra)"/><stop offset="1" style="stop-color:var(--rb)"/></linearGradient></defs><circle class="rg-track" cx="32" cy="32" r="26" fill="none" stroke-width="6"/>${on ? `<circle cx="32" cy="32" r="26" fill="none" stroke="url(#${id})" stroke-width="6" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(pct, 1)} 100" transform="rotate(-90 32 32)"/>` : ''}</svg><span class="rgv">${r.value}</span></div>
-        <b class="rgn">${r.name}</b><small class="rgs">${escapeHtml(r.text)}</small>${last ? `<small class="rgl">Last: ${when(last.t)}</small>` : ''}</div>`;
+        <b class="rgn">${r.name}</b></div>`;
     }).join('');
 
     // --- category cards ---
     const pills = (kind) => {
       const ui = SUB_UI[kind];
-      return `<div class="qpills">${presetsOf(kind).map((p, i) => `<button class="qpill" data-preset="${kind}:${i}">${escapeHtml(presetText(kind, p))}</button>`).join('')}${ui.custom ? `<button class="qpill custom" data-custom="${kind}">+Custom</button>` : ''}</div>`;
+      return `<div class="qpills">${presetsOf(kind).map((p, i) => `<button class="qpill" data-preset="${kind}:${i}">${escapeHtml(presetText(kind, p))}</button>`).join('')}${ui.custom ? `<button class="qpill custom" data-custom="${kind}">Other</button>` : ''}</div>`;
     };
-    const stepper = (kind, display) => `<div class="stepper"><button data-step="${kind}:-" aria-label="Remove one ${SUB_UI[kind].title} entry" ${totals[kind] === 0 ? 'disabled' : ''}>−</button><output aria-label="${SUB_UI[kind].title} total">${display}</output><button data-step="${kind}:+" aria-label="Add to ${SUB_UI[kind].title}">+</button></div>`;
+    const stepper = (kind) => `<div class="stepper"><button data-step="${kind}:-" aria-label="Remove one ${SUB_UI[kind].title} entry" ${totals[kind] === 0 ? 'disabled' : ''}>−</button><button data-step="${kind}:+" aria-label="Add to ${SUB_UI[kind].title}">+</button></div>`;
     const note = (kind) => {
       const list = subEntries(sub, selectedDate, kind);
       const undo = list.length ? `<button data-undo-sub="${kind}" aria-label="Undo last ${SUB_UI[kind].title} entry">Undo</button>` : '';
       let text;
-      if (SUB_KINDS[kind].mg) {
-        const shown = list.length ? list.slice(-3).map((e) => `${escapeHtml(e.label)} (${e.mg}mg)`) : doseList(kind).slice(-3).map((mg) => `${mg}mg`);
-        const count = list.length || doseList(kind).length;
-        text = count ? `${count} ${plural(count, 'entry', 'entries')}: ${shown.join(', ')}${count > 3 ? `, +${count - 3} more` : ''}` : 'Nothing logged yet';
-      } else if (list.length) {
-        const last = list[list.length - 1];
-        text = `Last: ${escapeHtml(last.label)} · ${when(last.t)}`;
+      if (!totals[kind]) return '';
+      if (isMg(kind)) {
+        const all = list.length ? list.map((e) => `${escapeHtml(e.label)} ${e.mg} mg`) : doseList(kind).map((mg) => `${mg} mg`);
+        text = `${all.length > 3 ? `+${all.length - 3} · ` : ''}${all.slice(-3).join(' · ')}`;
       } else {
-        text = totals[kind] ? `${totals[kind]} logged earlier` : 'Nothing logged yet';
+        const last = list[list.length - 1];
+        text = last ? `${escapeHtml(last.label)} · ${when(last.t)}` : '';
       }
+      if (!text && !undo) return '';
       return `<div class="sc-note"><span>${text}</span>${undo}</div>`;
     };
-    const card = (kind, subtitle, control, extra, warn) => `<section class="subcard ${SUB_UI[kind].cls} ${kind === 'caffeine' && totals.caffeine > 0 ? 'active' : ''}" aria-label="${SUB_UI[kind].title}">
-        <div class="sc-head"><span class="hicon" aria-hidden="true">${SUB_UI[kind].icon}</span><div class="sc-title"><h2>${SUB_UI[kind].title}</h2><p class="${warn ? 'warn' : ''}">${subtitle}</p></div>${control}</div>
-        ${extra}${pills(kind)}${note(kind)}</section>`;
-    const capPct = Math.min(100, share('caffeine') * 100);
-    const cards = {
-      drinks: card('drinks', `${totals.drinks} ${isToday ? 'today' : 'that day'} · Target: ≤&nbsp;${goal.drinks}`, stepper('drinks', totals.drinks), '', totals.drinks > goal.drinks),
-      caffeine: card('caffeine', `${totals.caffeine} mg / ${goal.caffeine} mg daily cap`, '', `<div class="capbar ${totals.caffeine > goal.caffeine ? 'over' : ''}" role="progressbar" aria-label="Caffeine toward daily cap" aria-valuemin="0" aria-valuemax="${goal.caffeine}" aria-valuenow="${totals.caffeine}"><i style="width:${capPct}%"></i></div>`, totals.caffeine > goal.caffeine),
-      nicotine: card('nicotine', `${totals.nicotine} ${plural(totals.nicotine, 'unit', 'units')} ${isToday ? 'today' : 'that day'}`, stepper('nicotine', totals.nicotine), ''),
-      weed: card('weed', `${totals.weed} mg THC`, stepper('weed', `${totals.weed} mg`), '')
-    };
+    const card = (kind) => `<section class="subcard ${SUB_UI[kind].cls}" aria-label="${SUB_UI[kind].title}">
+        <div class="sc-head"><span class="hicon" aria-hidden="true">${SUB_UI[kind].icon}</span><div class="sc-title"><h2>${SUB_UI[kind].title}</h2><p class="${over(kind) ? 'warn' : ''}">${ofTarget(kind)}</p></div>${SUB_UI[kind].stepAdd ? stepper(kind) : ''}</div>
+        ${pills(kind)}${note(kind)}</section>`;
 
     $('#screen').innerHTML = `
       <div class="screen-head">
-        <div class="eyebrow">DAY MARK <span>·</span> ${isToday ? 'TODAY' : 'PAST DAY'}</div>
-        <div class="titlerow"><h1>Substance</h1><span class="datechip">${isToday ? 'Today' : formatDate(selectedDate, { weekday: 'short' })} · ${formatDate(selectedDate, { month: 'short', day: 'numeric' })}</span></div>
+        <div class="titlerow"><h1>Substance</h1><span class="datechip">${formatDate(selectedDate, { month: 'short', day: 'numeric' })}</span></div>
       </div>
       ${weekStripHtml()}
-      <section class="sumcard" aria-label="Summary"><h2>${isToday ? "Today's Summary" : `${formatDate(selectedDate, { weekday: 'long' })}'s Summary`}</h2><div class="rings">${rings}</div></section>
-      <h2 class="sec-title">Quick Log</h2>
-      <div class="sublist">${SUB_ORDER.map((kind) => cards[kind]).join('')}</div>`;
+      <section class="sumcard" aria-label="Summary"><div class="rings">${rings}</div></section>
+      <div class="sublist">${SUB_ORDER.map(card).join('')}</div>`;
 
     bindWeekStrip();
     document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {

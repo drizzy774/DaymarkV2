@@ -383,7 +383,7 @@
       const position = i + 1;
       return `<div class="cust-row"><b class="cust-name">${CARDS[id]}</b><div class="arrows"><button class="reorder" data-c-move="${position}:-1" aria-label="Move ${CARDS[id]} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-c-move="${position}:1" aria-label="Move ${CARDS[id]} down" ${i === charts.length - 1 ? 'disabled' : ''}>↓</button></div></div>`;
     }).join('')}`;
-    return `<div class="screen-head plain"><div class="chead"><h1>Customize</h1><button class="text-button" id="cust-done">Done</button></div></div>
+    return `<div class="screen-head"><div class="chead"><h1>Customize</h1><button class="text-button" id="cust-done">Done</button></div></div>
       <h2 class="sec-title">Card order</h2>${rows}`;
   }
 
@@ -402,7 +402,7 @@
     ['caffeine', 'drinks', 'nicotine', 'weed'].forEach((kind) => { pieces[kind] = chartCard(kind, state, c, !!prefs.collapsed[kind]); });
     const chartOrder = prefs.cards.filter((id) => id !== 'consistency');
     const chartGrid = chartOrder.map((id) => pieces[id]).join('');
-    el.innerHTML = `<div class="screen-head plain"><h1>Data</h1></div>
+    el.innerHTML = `<div class="screen-head"><h1>Data</h1></div>
       <div class="seg" role="group" aria-label="Time range">${RANGES.map((r) => `<button data-range="${r}" aria-pressed="${r === range}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div>
       ${pieces.consistency}<div class="chart-grid" aria-label="Substance charts">${chartGrid}</div>${patternsCard(state, c.todayKey)}`;
     bindPlots(el);

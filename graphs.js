@@ -314,7 +314,7 @@
     const s = SUBS[kind];
     const target = goalsOf(state)[kind];
     const valueOn = (d) => subDay(state, key(d))[kind];
-    const avg = mean(c.cur.map(valueOn)) || 0;
+    const avg = mean(c.cur.map(valueOn)) || 0; // shown while the chart is open; a closed card shows today's amount
     const bars = range === 'Year'
       ? Array.from({ length: 12 }, (_, m) => {
         const ds = c.cur.filter((d) => d.getMonth() === m), month = new Date(2000, m, 1);
@@ -330,7 +330,7 @@
     // The target line only appears when the bars get near it; otherwise it would squash them flat.
     const showTarget = target > 0 && peak >= target / 2;
     const max = Math.max(peak, showTarget ? target : 0);
-    const heading = `<h3 class="ctitle"><button class="chart-toggle" ${peak ? `data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"` : 'disabled'}><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-name">${s.name}</span><span class="ct-value" data-readout="${kind}">${peak ? readout(kind, avg, 'a day') : readout(kind, 0, '')}</span>${peak ? `<span class="chev" aria-hidden="true">${CHEV}</span>` : ''}</button></h3>`;
+    const heading = `<h3 class="ctitle"><button class="chart-toggle" ${peak ? `data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"` : 'disabled'}><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-name">${s.name}</span><span class="ct-value" data-readout="${kind}">${peak && !collapsed ? readout(kind, avg, 'a day') : readout(kind, valueOn(c.today), 'today')}</span>${peak ? `<span class="chev" aria-hidden="true">${CHEV}</span>` : ''}</button></h3>`;
     if (!peak) return `<section class="glass chart-card" aria-label="${s.name}">${heading}</section>`; // nothing logged: just the header
     const spoken = bars.filter((b) => b.value).map((b) => `${b.when}: ${amount(kind, b.value)}`).join(', ');
     return `<section class="glass chart-card ${s.cls}" aria-label="${s.name}">${heading}

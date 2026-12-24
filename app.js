@@ -1206,7 +1206,7 @@
       const target = start.target;
       start = null;
       if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;                 // must be a clear horizontal swipe
-      if (target.closest && target.closest('input, select, textarea, .seg, .menu')) return;  // leave controls alone
+      if (target.closest && target.closest('input, select, textarea, .seg, .menu, .plot')) return;  // leave controls alone
       if (editMode || addMode || editingId || menuOpen || editingButtons || DayMarkGraphs.isEditing()) return; // not while editing
       const next = order.indexOf(selectedTab) + (dx < 0 ? 1 : -1);
       if (next < 0 || next >= order.length) return;

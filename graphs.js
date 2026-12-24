@@ -1,4 +1,4 @@
-// Day Mark Data tab: Consistency Score, then Patterns, then one bar chart card each for Caffeine, Drinks, Nicotine and Weed.
+// Day Mark Data tab: Consistency Score, then one bar chart card each for Caffeine, Drinks, Nicotine and Weed, then Patterns.
 // Use: DayMarkGraphs.render(element, state, { onChange(prefs), look(item) })
 // Every color comes from theme.css (classes and CSS variables); every threshold comes from config.js.
 (function (root) {
@@ -13,8 +13,7 @@
   const svg = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 
   const RANGES = ['7D', 'Month', 'Year'];
-  const VS = { '7D': 'vs last week', Month: 'vs last month', Year: 'vs last year' };
-  const LABEL = { '7D': '7 Days', Month: 'This Month', Year: 'This Year' };
+  const VS = { '7D': 'last week', Month: 'last month', Year: 'last year' };
   const CARDS = { consistency: 'Consistency Score', caffeine: 'Caffeine', drinks: 'Drinks', nicotine: 'Nicotine', weed: 'Weed' };
   const DEFAULT_ORDER = ['consistency', 'caffeine', 'drinks', 'nicotine', 'weed'];
   const SUBS = {
@@ -165,12 +164,13 @@
         if (doneOn(list, item, day)) n += 1; else if (day !== today) break;
       }
     }
-    if (item.perWeek) return { n, short: `${n}w streak`, long: `${n} week streak` };
-    return item.days ? { n, short: `${n} in a row`, long: `${n} in a row` } : { n, short: `${n}d streak`, long: `${n} day streak` };
+    if (item.perWeek) return { n, short: `${n}w`, long: `${n} week streak` };
+    return item.days ? { n, short: `${n}×`, long: `${n} in a row` } : { n, short: `${n}d`, long: `${n} day streak` };
   }
 
   const habitChoices = (state) => state.lists.personal.items.map((item) => ({ key: `personal:${item.id}`, item }));
 
+  const streakHtml = (streak) => `<span aria-label="${streak.long}">🔥 ${streak.short}</span>`;
   function streakSlots(state, slots, look) {
     const choices = habitChoices(state);
     return `<div class="habit-streak-slots" aria-label="Featured habit streaks">${slots.map((slot, index) => {
@@ -179,7 +179,7 @@
       const lk = item ? (look ? look(item) : { tone: 'blue', inner: `<b>${esc(item.label.trim().charAt(0).toUpperCase())}</b>` }) : { tone: 'blue', inner: '<span>+</span>' };
       const name = item ? esc(item.label) : 'Choose a habit';
       const options = choices.map((entry) => `<option value="${esc(entry.key)}" ${entry.key === slot ? 'selected' : ''}>${esc(entry.item.label)}</option>`).join('');
-      return `<article class="habit-streak-slot"><div class="hicon xs tone-${lk.tone}" aria-hidden="true">${lk.inner}</div><label class="habit-streak-picker"><span aria-hidden="true">✎</span><select data-streak-slot="${index}" aria-label="Choose habit for streak slot ${index + 1}"><option value="" ${slot ? '' : 'selected'}>No habit selected</option>${options}</select></label><div class="habit-streak-copy"><b title="${name}">${name}</b><span>${item ? habitStreak(state.lists.personal, item).short : '&nbsp;'}</span></div></article>`;
+      return `<article class="habit-streak-slot"><div class="hicon xs tone-${lk.tone}" aria-hidden="true">${lk.inner}</div><label class="habit-streak-picker"><span aria-hidden="true">✎</span><select data-streak-slot="${index}" aria-label="Choose habit for streak slot ${index + 1}"><option value="" ${slot ? '' : 'selected'}>No habit selected</option>${options}</select></label><div class="habit-streak-copy"><b title="${name}">${name}</b>${item ? streakHtml(habitStreak(state.lists.personal, item)) : ''}</div></article>`;
     }).join('')}</div>`;
   }
 
@@ -204,12 +204,9 @@
     return { today, todayKey, first, p, cur: live(p.days), prv: live(p.prev), list: state.lists.personal };
   }
 
-  const head = (title, sub, right) => `<div class="dhead"><div><h3>${title}</h3>${sub ? `<p>${sub}</p>` : ''}</div>${right || ''}</div>`;
-  const deltaHtml = (now, before, suffix, lowerIsGood) => {
-    if (now === null || before === null) return '<span class="delta">No earlier data</span>';
-    const diff = Math.round(now - before);
-    const good = lowerIsGood ? diff <= 0 : diff >= 0;
-    return `<span class="delta ${diff === 0 ? '' : good ? 'good' : 'bad'}">${diff > 0 ? '+' : ''}${diff}${suffix} ${VS[range]}</span>`;
+  const deltaHtml = (now, before) => {
+    const diff = now === null || before === null ? 0 : Math.round(now - before);
+    return diff ? `<span class="delta ${diff > 0 ? 'good' : 'bad'}" role="img" aria-label="${diff > 0 ? 'Up' : 'Down'} ${Math.abs(diff)} points from ${VS[range]}">${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}</span>` : '';
   };
 
   // Day-of-month labels: 1, 5, 10 … and the last day, dropping any that would touch the last one.
@@ -226,7 +223,7 @@
     const st = streaks(l);
     const months = range === 'Year';
     const cols = months ? 12 : c.p.days.length;
-    const shape = range === '7D' ? { gap: '8px', h: '22px' } : range === 'Month' ? { gap: '2px', h: '16px' } : { gap: '5px', h: '22px' };
+    const shape = range === '7D' ? { gap: '5px', h: '22px' } : range === 'Month' ? { gap: '2px', h: '16px' } : { gap: '5px', h: '22px' };
     const labels = months
       ? Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'narrow' }))
       : c.p.days.map((d, i) => (range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : monthLabel(d, i, c.p.days)));
@@ -246,27 +243,21 @@
         cells = c.p.days.map((d) => `<i class="hm-cell ${done(d) ? 'l4' : due(d) ? '' : 'na'}"></i>`);
       }
       const dueDays = c.p.days.filter(due);
-      const tally = `${dueDays.filter(done).length} of ${dueDays.length}`;
+      const tally = `${dueDays.filter(done).length}/${dueDays.length}`;
       const lk = look ? look(item) : { tone: 'blue', inner: `<b>${esc(item.label.charAt(0))}</b>` };
       return `<div class="hm-habit"><div class="hm-name"><span class="hicon xs tone-${lk.tone}" aria-hidden="true">${lk.inner}</span><b>${esc(item.label)}</b><small>${tally}</small></div><div class="hm-row" role="img" aria-label="${esc(item.label)}: done ${tally} due days">${cells.join('')}</div></div>`;
     }).join('');
     const body = l.items.length
-      ? `<div class="hm" style="--cols:${cols};--hm-gap:${shape.gap};--hm-h:${shape.h}"><div class="hm-row hm-head">${labels.map((t) => `<span class="hm-label">${t}</span>`).join('')}</div>${rows}</div>
-         <div class="hm-legend">Less ${['', 'l1', 'l2', 'l3', 'l4'].map((cl) => `<i class="hm-cell ${cl}"></i>`).join('')} More</div>`
-      : '<p class="muted">Add habits on the Personal tab and they will show up here.</p>';
-    return `<section class="glass" aria-label="Consistency Score">${head('Consistency Score', LABEL[range], deltaHtml(score, before, '%', false))}
-      <div class="cs-row"><div class="cs-score">${score === null ? '—' : Math.round(score) + '%'}</div>
-        <div class="cs-meta"><span>🔥 Current <b>${st.current} ${st.current === 1 ? 'day' : 'days'}</b></span><span>Peak <b>${st.best} ${st.best === 1 ? 'day' : 'days'}</b></span></div></div>${streakSlots(state, habitSlots, look)}${body}</section>`;
+      ? `<div class="hm ${range === '7D' ? 'week' : ''}" style="--cols:${cols};--hm-gap:${shape.gap};--hm-h:${shape.h}"><div class="hm-row hm-head">${labels.map((t) => `<span class="hm-label">${t}</span>`).join('')}</div>${rows}</div>`
+      : '<p class="muted">No habits yet.</p>';
+    return `<section class="glass" aria-label="Consistency Score"><h3 class="dtitle">Consistency</h3>
+      <div class="cs-row"><div class="cs-score">${score === null ? '—' : Math.round(score) + '%'}${deltaHtml(score, before)}</div>
+        <div class="cs-meta"><span>🔥 <b>${st.current} ${st.current === 1 ? 'day' : 'days'}</b></span><span>Best <b>${st.best}</b></span></div></div>${streakSlots(state, habitSlots, look)}${body}</section>`;
   }
 
   // ----- Patterns: how habits go the day after each substance -----
   const PATTERN_DAYS = 90, MIN_DAYS = 5;
-  const AFTER = {
-    drinks: (n) => (n ? `having more than ${fmt(n)} drink${n === 1 ? '' : 's'}` : 'drinking'),
-    nicotine: (n) => (n ? `more than ${fmt(n)} unit${n === 1 ? '' : 's'} of nicotine` : 'using nicotine'),
-    caffeine: (n) => (n ? `more than ${fmt(n)} mg of caffeine` : 'having caffeine'),
-    weed: (n) => (n ? `more than ${fmt(n)} mg THC` : 'using weed')
-  };
+  const AFTER = { drinks: 'drinking', nicotine: 'nicotine', caffeine: 'caffeine', weed: 'weed' };
 
   function patterns(state, todayKey) {
     const l = state.lists.personal;
@@ -292,7 +283,7 @@
       const a = mean(after), b = mean(other);
       // Skip small gaps and gaps that could easily be chance (under two standard errors).
       if (Math.abs(a - b) < 8 || Math.abs(a - b) < 2 * Math.sqrt(spread(after) + spread(other))) return null;
-      return { kind, what: AFTER[kind](limit), a, b, na: after.length, nb: other.length };
+      return { kind, what: limit ? `over ${amount(kind, limit)} ${kind === 'drinks' ? 'drinks' : AFTER[kind]}` : AFTER[kind], a, b, na: after.length, nb: other.length };
     }).filter(Boolean).sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b));
     const week = WEEKDAYS.map((name, i) => { const s = days.filter((d) => d.weekday === i).map((d) => d.score); return { name, n: s.length, score: mean(s) }; });
     let weekdays = null;
@@ -300,86 +291,75 @@
     return { compared, links, weekdays };
   }
 
+  // Left out entirely until there is something clear to show.
   function patternsCard(state, todayKey) {
     const p = patterns(state, todayKey);
+    if (!p.links.length && !p.weekdays) return '';
     const bar = (name, v, cls) => `<div class="pt-bar"><span>${name}</span><i><em class="${cls}" style="width:${v}%"></em></i><b>${Math.round(v)}%</b></div>`;
-    const links = p.links.map((r) => `<div class="pt ${SUBS[r.kind].cls}"><p>You finish <b>${Math.round(r.a)}%</b> of your habits the day after ${r.what}, and <b>${Math.round(r.b)}%</b> after other days.</p>
-      ${bar('Day after', r.a, 'hit')}${bar('Other days', r.b, '')}<small>Based on ${r.na} and ${r.nb} days</small></div>`).join('');
-    const none = p.links.length ? '' : `<p class="muted">${p.compared ? 'No clear link between substances and your habits so far.' : `Keep logging habits and substances. Patterns show up once there are at least ${MIN_DAYS} days of each kind to compare.`}</p>`;
-    const week = p.weekdays ? `<div class="pt"><p>Your strongest day is <b>${p.weekdays.best.name}</b> (${Math.round(p.weekdays.best.score)}%). Your toughest is <b>${p.weekdays.worst.name}</b> (${Math.round(p.weekdays.worst.score)}%).</p></div>` : '';
-    return `<section class="glass" aria-label="Patterns">${head('Patterns', `Last ${PATTERN_DAYS} days`)}${links}${none}${week}${p.links.length ? '<p class="pt-foot">These happen together, but one may not cause the other.</p>' : ''}</section>`;
+    const links = p.links.map((r) => `<div class="pt ${SUBS[r.kind].cls}">${bar(`Day after ${r.what}`, r.a, 'hit')}${bar('Other days', r.b, '')}</div>`).join('');
+    const w = p.weekdays;
+    const week = w ? `<div class="pt">${bar(`Best: ${w.best.name}`, w.best.score, '')}${bar(`Hardest: ${w.worst.name}`, w.worst.score, '')}</div>` : '';
+    return `<section class="glass" aria-label="Patterns"><h3 class="dtitle">Habits finished</h3>${links}${week}</section>`;
   }
 
-  // ----- Substance charts: one vertical bar chart card per substance -----
-  const CHART_TOKEN = { caffeine: 'caf', drinks: 'drinks', nicotine: 'nic', weed: 'weed' };
-  const niceStep = (top) => [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find((s) => top / s <= 4) || 10000;
-  const whole = (n) => Math.round(n).toLocaleString();
+  // ----- Substance charts: one full-width bar chart card per substance -----
   const CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
-  const weedSessions = (state, k) => ((((state.substance.doses || {})[k]) || {}).weed || []).length;
+  function amount(kind, v) {
+    const mg = SUBS[kind].unit === 'mg';
+    return `${mg && v >= 10 ? Math.round(v).toLocaleString() : fmt(v)}${mg ? ' mg' : ''}`;
+  }
+  const readout = (kind, v, when) => `<b>${amount(kind, v)}</b> ${when}`;
 
   function chartCard(kind, state, c, collapsed) {
-    const s = SUBS[kind], tk = CHART_TOKEN[kind];
-    const goals = goalsOf(state);
-    const valueOn = (k) => subDay(state, k)[kind];
-    const target = kind === 'caffeine' ? goals.caffeine : kind === 'drinks' ? goals.drinks : null;
-    const targetText = kind === 'caffeine' ? `${goals.caffeine} mg Target` : `Target ≤ ${goals.drinks}`;
-    const live = c.cur.map((d) => valueOn(key(d)));
-    const total = live.reduce((a, b) => a + b, 0);
-    const avg = mean(live);
-
-    // header text
-    const title = { caffeine: 'Caffeine Intake', drinks: 'Drinks (Alcohol)' }[kind] || s.name; // spoken; the card shows the short name
-    let summary = 'No data yet';
-    if (avg !== null) {
-      if (kind === 'caffeine') summary = `Avg: ${whole(avg)}\u00a0mg/day · Total: ${whole(total)}\u00a0mg`;
-      else if (kind === 'drinks') summary = `${live.filter((v) => v === 0).length} of ${live.length} Dry Days · Avg: ${fmt(avg)}/day`;
-      else if (kind === 'nicotine') summary = `Avg: ${fmt(avg)} units/day · Total: ${whole(total)}`;
-      else { const n = c.cur.reduce((sum, d) => sum + weedSessions(state, key(d)), 0); summary = `${whole(total)}\u00a0mg THC · ${n} ${n === 1 ? 'session' : 'sessions'}`; }
-    }
-
-    // bars
-    let bars;
-    if (range === 'Year') {
-      bars = Array.from({ length: 12 }, (_, m) => {
-        const ds = c.cur.filter((d) => d.getMonth() === m);
-        return { label: new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'narrow' }), value: ds.length ? mean(ds.map((d) => valueOn(key(d)))) : null };
-      });
-    } else {
-      bars = c.p.days.map((d, i) => ({
+    const s = SUBS[kind];
+    const target = goalsOf(state)[kind];
+    const valueOn = (d) => subDay(state, key(d))[kind];
+    const avg = mean(c.cur.map(valueOn)) || 0;
+    const bars = range === 'Year'
+      ? Array.from({ length: 12 }, (_, m) => {
+        const ds = c.cur.filter((d) => d.getMonth() === m), month = new Date(2000, m, 1);
+        return { label: month.toLocaleDateString(undefined, { month: 'narrow' }), when: `a day in ${month.toLocaleDateString(undefined, { month: 'short' })}`, value: ds.length ? mean(ds.map(valueOn)) : null };
+      })
+      : c.p.days.map((d, i) => ({
         label: range === '7D' ? d.toLocaleDateString(undefined, { weekday: 'narrow' }) : monthLabel(d, i, c.p.days),
-        value: key(d) <= c.todayKey ? valueOn(key(d)) : null
+        when: `${WEEKDAYS[d.getDay()]} ${d.getDate()}`,
+        value: key(d) <= c.todayKey ? valueOn(d) : null
       }));
-    }
-    const numbers = bars.map((b) => b.value).filter((v) => v !== null);
-    const empty = !numbers.some((v) => v > 0);
-    const top = Math.max(1, ...numbers, target || 0);
-    const step = Math.max(niceStep(top), top <= 8 ? 1 : 0) || 1;
-    const max = Math.max(step * 2, Math.ceil(top / step) * step);
-    const X0 = 30, W = 136, Y0 = 16, H = 110, slot = W / bars.length, bw = Math.min(16, slot * 0.68);
-    const yv = (v) => Y0 + H - v / max * H;
-    let out = `<defs><linearGradient id="gb-${kind}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sub-${tk}-a)"/><stop offset="1" style="stop-color:var(--sub-${tk}-b)"/></linearGradient></defs>`;
-    for (let v = 0; v <= max; v += step) out += `<line class="gl" x1="${X0}" x2="${X0 + W}" y1="${yv(v)}" y2="${yv(v)}"/><text class="ax" x="${X0 - 6}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
-    bars.forEach((b, i) => {
-      const cx = X0 + i * slot + slot / 2;
-      if (b.value !== null && b.value > 0) out += `<rect style="fill:url(#gb-${kind})" x="${cx - bw / 2}" y="${yv(b.value)}" width="${bw}" height="${b.value / max * H}" rx="${Math.min(5, bw / 2)}"/>`;
-      if (b.label !== '') out += `<text class="ax" x="${cx}" y="${Y0 + H + 16}" text-anchor="middle">${b.label}</text>`;
-    });
-    if (target !== null) {
-      const ty = yv(target);
-      out += `<line class="tline" x1="${X0}" x2="${X0 + W}" y1="${ty}" y2="${ty}"/>`;
-      if (ty - 5 > Y0) out += `<text class="tl" x="${X0 + W}" y="${ty - 5}" text-anchor="end">${targetText}</text>`;
-      else out += `<text class="tl" x="${X0 + 4}" y="${ty + 12}" text-anchor="start">${targetText}</text>`;
-    }
-    if (empty) out += `<text class="empty-note" x="${X0 + W / 2}" y="${Y0 + H / 2 + 4}">Nothing logged in this period</text>`;
-
-    const legendName = { caffeine: 'mg', drinks: 'Standard drinks', nicotine: 'Units', weed: 'mg THC' }[kind];
-    const unitNote = range === 'Year' ? ', daily average' : ' per day';
-    return `<section class="glass chart-card" aria-label="${esc(title)}">
-      <h3 class="ctitle"><button class="chart-toggle" data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-text"><b>${s.name}</b><small>${esc(summary)}</small></span><span class="chev" aria-hidden="true">${CHEV}</span></button></h3>
+    const peak = Math.max(0, ...bars.map((b) => b.value || 0));
+    const peakAt = bars.findIndex((b) => b.value === peak);
+    // The target line only appears when the bars get near it; otherwise it would squash them flat.
+    const showTarget = target > 0 && peak >= target / 2;
+    const max = Math.max(peak, showTarget ? target : 0);
+    const heading = `<h3 class="ctitle"><button class="chart-toggle" ${peak ? `data-collapse="${kind}" aria-expanded="${!collapsed}" aria-controls="chart-${kind}"` : 'disabled'}><span class="hicon sm tone-${s.tone}" aria-hidden="true">${s.icon}</span><span class="ct-name">${s.name}</span><span class="ct-value" data-readout="${kind}">${peak ? readout(kind, avg, 'a day') : readout(kind, 0, '')}</span>${peak ? `<span class="chev" aria-hidden="true">${CHEV}</span>` : ''}</button></h3>`;
+    if (!peak) return `<section class="glass chart-card" aria-label="${s.name}">${heading}</section>`; // nothing logged: just the header
+    const spoken = bars.filter((b) => b.value).map((b) => `${b.when}: ${amount(kind, b.value)}`).join(', ');
+    return `<section class="glass chart-card ${s.cls}" aria-label="${s.name}">${heading}
       <div class="chart-body" id="chart-${kind}" ${collapsed ? 'hidden' : ''}>
-        <svg viewBox="0 0 170 160" width="100%" role="img" aria-label="${esc(title)} bar chart. ${esc(summary)}">${out}</svg>
-        <div class="legend"><span><i style="background:var(--sub-${tk}-a)"></i>${legendName}${unitNote}</span></div>
+        <div class="plot ${showTarget ? 'has-target' : ''}" data-plot="${kind}" style="--n:${bars.length}" role="img" aria-label="${esc(`${s.name}. ${spoken}${showTarget ? `. Target ${amount(kind, target)}` : ''}`)}">
+          <div class="cols">${bars.map((b, i) => `<div class="col" ${b.value === null ? '' : `data-value="${b.value}" data-when="${esc(b.when)}"`}>${b.value ? `<i style="height:${b.value / max * 100}%">${i === peakAt ? `<span>${amount(kind, b.value).replace(' mg', '')}</span>` : ''}</i>` : ''}</div>`).join('')}
+          ${showTarget ? `<div class="tline" style="bottom:${target / max * 100}%"><span>≤${target.toLocaleString()}</span></div>` : ''}</div>
+          <div class="xaxis">${bars.map((b) => `<span>${b.label}</span>`).join('')}</div>
+        </div>
       </div></section>`;
+  }
+
+  // Tap, drag or hover a chart to read one bar; the number at the top changes to match.
+  function bindPlots(el) {
+    el.querySelectorAll('[data-plot]').forEach((plot) => {
+      const kind = plot.dataset.plot, out = el.querySelector(`[data-readout="${kind}"]`), normal = out.innerHTML;
+      const cols = [...plot.querySelectorAll('.col')];
+      let picked = null;
+      const pick = (col) => {
+        picked = col && col.dataset.value !== undefined ? col : null;
+        cols.forEach((other) => other.classList.toggle('picked', other === picked));
+        plot.classList.toggle('picking', !!picked);
+        out.innerHTML = picked ? readout(kind, Number(picked.dataset.value), esc(picked.dataset.when)) : normal;
+      };
+      const under = (event) => { const box = plot.querySelector('.cols').getBoundingClientRect(); return cols[Math.floor((event.clientX - box.left) / box.width * cols.length)]; };
+      plot.onpointerdown = (event) => { const col = under(event); pick(event.pointerType !== 'mouse' && col === picked ? null : col); };
+      plot.onpointermove = (event) => pick(under(event));
+      plot.onpointerleave = (event) => { if (event.pointerType === 'mouse') pick(null); };
+    });
   }
 
   // ----- preferences, customize screen, render -----
@@ -399,11 +379,11 @@
 
   function customizeHtml(prefs) {
     const charts = prefs.cards.filter((id) => id !== 'consistency');
-    const rows = `<div class="cust-row cust-pinned"><b class="cust-name">Consistency Score</b><span class="cust-fixed">Always above the chart grid</span></div>${charts.map((id, i) => {
+    const rows = `<div class="cust-row cust-pinned"><b class="cust-name">Consistency Score</b><span class="cust-fixed">Pinned</span></div>${charts.map((id, i) => {
       const position = i + 1;
       return `<div class="cust-row"><b class="cust-name">${CARDS[id]}</b><div class="arrows"><button class="reorder" data-c-move="${position}:-1" aria-label="Move ${CARDS[id]} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="reorder" data-c-move="${position}:1" aria-label="Move ${CARDS[id]} down" ${i === charts.length - 1 ? 'disabled' : ''}>↓</button></div></div>`;
     }).join('')}`;
-    return `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> INSIGHTS</div><div class="chead"><h1>Customize</h1><button class="text-button" id="cust-done">Done</button></div></div>
+    return `<div class="screen-head plain"><div class="chead"><h1>Customize</h1><button class="text-button" id="cust-done">Done</button></div></div>
       <h2 class="sec-title">Card order</h2>${rows}`;
   }
 
@@ -422,10 +402,10 @@
     ['caffeine', 'drinks', 'nicotine', 'weed'].forEach((kind) => { pieces[kind] = chartCard(kind, state, c, !!prefs.collapsed[kind]); });
     const chartOrder = prefs.cards.filter((id) => id !== 'consistency');
     const chartGrid = chartOrder.map((id) => pieces[id]).join('');
-    const chip = `${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(c.today)}`;
-    el.innerHTML = `<div class="screen-head"><div class="eyebrow">DAY MARK <span>·</span> INSIGHTS</div><div class="titlerow"><h1>Data</h1><span class="datechip">Today · ${chip}</span></div></div>
+    el.innerHTML = `<div class="screen-head plain"><h1>Data</h1></div>
       <div class="seg" role="group" aria-label="Time range">${RANGES.map((r) => `<button data-range="${r}" aria-pressed="${r === range}" class="${r === range ? 'on' : ''}">${r}</button>`).join('')}</div>
-      ${pieces.consistency}${patternsCard(state, c.todayKey)}<div class="chart-grid" aria-label="Substance charts">${chartGrid}</div>`;
+      ${pieces.consistency}<div class="chart-grid" aria-label="Substance charts">${chartGrid}</div>${patternsCard(state, c.todayKey)}`;
+    bindPlots(el);
     el.querySelectorAll('[data-range]').forEach((b) => b.onclick = () => { range = b.dataset.range; render(el, state, opts); });
     el.querySelectorAll('[data-streak-slot]').forEach((picker) => picker.onchange = () => {
       const next = prefsOf(state);

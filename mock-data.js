@@ -39,6 +39,7 @@
     ];
     return {
       version: 1,
+      profile: { name: 'Demo User' },
       lists: { personal: { items, completions, progress, timers: {} } },
       journal: { [key(0)]: [{ id: 'j1', t: t0 - 4 * 3600e3, text: 'Felt focused after the morning routine.' }] },
       substance: {

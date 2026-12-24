@@ -32,6 +32,13 @@ assert.throws(broken((s) => { s.lists.personal.items[0].perWeek = -1; }));
 const withWorkout = copy(state); withWorkout.lists.workout = { items: [], completions: {} };
 assert.ok(app.readState(withWorkout), 'older saves with a workout list still load');
 
+// profile
+const withProfile = (profile) => broken((s) => { s.profile = profile; });
+assert.ok(withProfile({ name: 'Sam', photo: 'data:image/jpeg;base64,AAAA', theme: 'light', accent: 'green' })(), 'a profile is part of the backup');
+assert.throws(withProfile({ name: 5 }));
+assert.throws(withProfile({ photo: 'https://example.com/a.png' }), 'photos must be stored in the file, never linked');
+assert.throws(withProfile({ photo: 'data:image/svg+xml;base64,AAAA' }));
+
 // scoring counts only habits that existed that day
 const list = {
   streakGoal: 100,

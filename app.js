@@ -312,6 +312,12 @@
       each(value.settings.goals, num);
       each(value.settings.presets, (list) => rows(list, (p) => { text(p.label); words(p, ['item']); num(p.mg); num(p.amount); }));
     }
+    if (value.profile !== undefined) {
+      need(isRecord(value.profile));
+      words(value.profile, ['name', 'photo', 'theme', 'accent']);
+      need(!value.profile.photo || (value.profile.photo.length < 400000 && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(value.profile.photo)));
+    }
+    words(value, ['lastBackup', 'savedAt']);
     need(value.dataPrefs === undefined || isRecord(value.dataPrefs));
     return migrate(value);
   }
@@ -398,7 +404,7 @@
     DayMarkGraphs.recordDays(list, today);
   }
 
-  function commit(next) { if (notice && notice.undo) notice = null; snapshot(next); state = next; save(); render(); }
+  function commit(next) { if (notice && notice.undo) notice = null; snapshot(next); next.savedAt = new Date().toISOString(); state = next; save(); render(); }
 
   // ---- Backup and restore ----
   function download(text, name, type) {
@@ -413,6 +419,9 @@
 
   function exportBackup() {
     const now = new Date();
+    const next = copy(state);
+    next.lastBackup = now.toISOString();
+    commit(next);
     download(JSON.stringify(makeBackup(state, now), null, 2), `daymark-backup-${localDateKey(now)}.json`, 'application/json');
   }
 
@@ -427,8 +436,9 @@
       const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
       const size = (s) => count(s.lists.personal.items.length, 'habit');
       const days = Object.values(next.lists.personal.completions).filter((ids) => ids.length).length;
-      if (!window.confirm(`This backup has ${size(next)} and ${count(days, 'day')} of habit history.\n\nIt will replace everything in the app now (${size(state)}, plus your substance log and journal). Continue?`)) return;
+      if (!window.confirm(`This backup has ${size(next)} and ${count(days, 'day')} of habit history.\n\nIt will replace everything in the app now (${size(state)}, plus your substance log, journal and profile). Continue?`)) return;
       const before = state;
+      if (state.profile && !next.profile) next.profile = state.profile; // older backups have no profile
       if (replaceState(next)) { notice = { undo: true, actions: [{ label: 'Undo', run: () => { if (replaceState(before)) notice = null; } }] }; render(); }
     };
     input.click();
@@ -456,18 +466,8 @@
     });
   }
 
-  const BACKUP_MENU = `<div class="menu-heading" aria-hidden="true">BACKUP</div>
-          <button class="menu-item" role="menuitem" data-backup="export"><span class="menu-glyph">↓</span>Export backup</button>
-          <button class="menu-item" role="menuitem" data-backup="import"><span class="menu-glyph">↑</span>Import backup</button>`;
-  function bindBackupMenu(container) {
-    container.querySelectorAll('[data-backup]').forEach((button) => button.onclick = (event) => {
-      event.stopPropagation();
-      closeMenu(true);
-      if (button.dataset.backup === 'export') exportBackup(); else importBackup();
-    });
-  }
-
   function render() {
+    applyLook();
     document.querySelectorAll('[data-tab]').forEach((button) => {
       const active = button.dataset.tab === selectedTab;
       button.classList.toggle('active', active);
@@ -477,22 +477,22 @@
     renderNotice();
     if (selectedTab === 'data') DayMarkGraphs.render($('#screen'), state, { look: habitLook, onChange: (prefs) => { const next = copy(state); next.dataPrefs = prefs; commit(next); } });
     else if (selectedTab === 'substance') renderSubstance();
+    else if (selectedTab === 'profile') renderProfile();
     else renderPersonal();
   }
 
   // Top-right "⋯" menu. Its actions always apply to the list of the tab that is open.
   function renderTabActions() {
     const container = $('#tab-actions');
+    if (selectedTab === 'profile') { menuOpen = false; container.innerHTML = ''; return; }
     if (selectedTab === 'substance') {
       container.innerHTML = `
         <button class="more-button" id="more-button" aria-label="Substance options" aria-haspopup="menu" aria-expanded="${menuOpen}" aria-controls="tab-menu">⋯</button>
         ${menuOpen ? `<div class="menu" id="tab-menu" role="menu" aria-label="Substance options">
           <div class="menu-heading" aria-hidden="true">SUBSTANCE</div>
           <button class="menu-item" role="menuitem" data-sub-menu><span class="menu-glyph">✎</span>Buttons &amp; targets</button>
-          ${BACKUP_MENU}
         </div>` : ''}`;
       $('#more-button').onclick = (event) => { event.stopPropagation(); menuOpen = !menuOpen; render(); if (menuOpen) container.querySelector('.menu-item')?.focus(); };
-      bindBackupMenu(container);
       const edit = container.querySelector('[data-sub-menu]');
       if (edit) edit.onclick = (event) => { event.stopPropagation(); menuOpen = false; editingButtons = true; render(); window.scrollTo(0, 0); };
       return;
@@ -504,10 +504,8 @@
           <div class="menu-heading" aria-hidden="true">DATA</div>
           <button class="menu-item" role="menuitem" data-data-menu="customize"><span class="menu-glyph">✎</span>Customize Data</button>
           <button class="menu-item" role="menuitem" data-data-menu="reset"><span class="menu-glyph">↺</span>Reset to default</button>
-          ${BACKUP_MENU}
         </div>` : ''}`;
       $('#more-button').onclick = (event) => { event.stopPropagation(); menuOpen = !menuOpen; render(); if (menuOpen) container.querySelector('.menu-item')?.focus(); };
-      bindBackupMenu(container);
       container.querySelectorAll('[data-data-menu]').forEach((button) => button.onclick = (event) => {
         event.stopPropagation();
         menuOpen = false;
@@ -525,7 +523,6 @@
         <button class="menu-item" role="menuitem" data-menu="add"><span class="menu-glyph">+</span>Add an item</button>
         <button class="menu-item" role="menuitem" data-menu="edit"><span class="menu-glyph">✎</span>${editMode ? 'Done editing' : 'Edit list'}</button>
         <button class="menu-item" role="menuitem" data-menu="goal"><span class="menu-glyph">◎</span>Streak goal · ${streakGoal(state.lists.personal)}%</button>
-        ${BACKUP_MENU}
       </div>` : ''}`;
     $('#more-button').onclick = (event) => {
       event.stopPropagation();
@@ -533,7 +530,6 @@
       render();
       if (menuOpen) container.querySelector('.menu-item')?.focus();
     };
-    bindBackupMenu(container);
     container.querySelectorAll('[data-menu]').forEach((button) => button.onclick = (event) => {
       event.stopPropagation();
       menuOpen = false;
@@ -1134,6 +1130,122 @@
       else commit(undoSubstance(state, selectedDate, kind, kind === 'weed' ? WEED_STEP_MG : undefined));
     });
     document.querySelectorAll('[data-undo-sub]').forEach((b) => b.onclick = () => commit(undoSubstance(state, selectedDate, b.dataset.undoSub)));
+  }
+
+  // ---- Profile tab ----
+  // Saved in state.profile: { name, photo, theme, accent }. Colors for each theme and accent live in theme.css.
+  const THEMES = [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']];
+  const ACCENTS = [['blue', 'Blue'], ['purple', 'Purple'], ['pink', 'Pink'], ['orange', 'Orange'], ['green', 'Green']];
+  const prefersLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  const themeOf = () => { const t = (state.profile || {}).theme; return THEMES.some(([id]) => id === t) ? t : 'dark'; };
+  const accentOf = () => { const a = (state.profile || {}).accent; return ACCENTS.some(([id]) => id === a) ? a : 'blue'; };
+
+  function applyLook() {
+    const theme = themeOf() === 'auto' ? (prefersLight && prefersLight.matches ? 'light' : 'dark') : themeOf();
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.accent = accentOf();
+    $('meta[name=theme-color]').content = theme === 'light' ? '#f6f7ff' : '#0a1030';
+  }
+  if (prefersLight && prefersLight.addEventListener) prefersLight.addEventListener('change', applyLook);
+
+  function withProfile(part) {
+    const next = copy(state);
+    next.profile = { ...next.profile, ...part };
+    return next;
+  }
+
+  function daysTracked() {
+    const some = (map, used) => Object.keys(map || {}).filter((date) => used(map[date]));
+    const sub = state.substance;
+    return new Set([
+      ...some(state.lists.personal.completions, (ids) => ids.length),
+      ...some(state.journal, (entries) => entries.length),
+      ...some(sub.counts, (day) => Object.values(day).some((n) => n > 0)),
+      ...some(sub.doses, (day) => Object.values(day).some((list) => list.length))
+    ]).size;
+  }
+
+  const PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.500 21c0-4 3.400-6.200 7.500-6.200s7.500 2.200 7.500 6.200"/></svg>';
+  function avatarHtml() {
+    const { photo, name } = state.profile || {};
+    if (photo) return `<img src="${escapeHtml(photo)}" alt="">`;
+    const initials = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0].toUpperCase()).join('');
+    return initials ? `<b>${escapeHtml(initials)}</b>` : PERSON;
+  }
+
+  // Crops to a square and shrinks to 256px, so the photo is small enough to save with everything else.
+  function choosePhoto() {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file), image = new Image();
+      image.onerror = () => { URL.revokeObjectURL(url); window.alert("That picture couldn't be opened. Try a JPG or PNG."); };
+      image.onload = () => {
+        const side = Math.min(image.naturalWidth, image.naturalHeight), canvas = document.createElement('canvas');
+        canvas.width = 256; canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 256, 256); // see-through pictures get a plain background
+        ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+        URL.revokeObjectURL(url);
+        const before = state;
+        try { commit(withProfile({ photo: canvas.toDataURL('image/jpeg', 0.85) })); } catch (_) { state = before; render(); window.alert("There isn't enough storage to save that picture."); }
+      };
+      image.src = url;
+    };
+    input.click();
+  }
+
+  function deleteEverything() {
+    const typed = window.prompt("This permanently deletes your habits, history, substance log, journal and profile from this device. It can't be undone, so export a backup first if you might want them back.\n\nType DELETE to confirm.");
+    if (typed === null) return;
+    if (typed.trim().toUpperCase() !== 'DELETE') { window.alert('Nothing was deleted.'); return; }
+    if (!demo) Object.keys(localStorage).filter((name) => name.startsWith(STORAGE_KEY)).forEach((name) => localStorage.removeItem(name)); // includes copies kept of damaged saves
+    if (replaceState(createInitialState())) notice = { text: 'Everything was deleted.', actions: [] };
+    render();
+  }
+
+  function renderProfile() {
+    const profile = state.profile || {};
+    const st = streaks(state.lists.personal);
+    const stat = (value, name) => `<div><b>${value.toLocaleString()}</b><small>${name}</small></div>`;
+    const lastBackup = state.lastBackup ? new Date(state.lastBackup) : null;
+    const backedUp = lastBackup && !Number.isNaN(lastBackup.getTime()) ? `Last: ${formatDate(localDateKey(lastBackup), { month: 'short', day: 'numeric' })}` : 'Never';
+    $('#screen').innerHTML = `
+      <div class="screen-head"><h1>Profile</h1></div>
+      <section class="glass pcard" aria-label="You">
+        <button class="avatar" id="photo" aria-label="${profile.photo ? 'Change photo' : 'Add photo'}">${avatarHtml()}</button>
+        <div class="pname"><input id="profile-name" maxlength="40" placeholder="Your name" aria-label="Your name" autocomplete="name" enterkeyhint="done" value="${escapeHtml(profile.name || '')}">
+          <button class="text-button" id="photo-action">${profile.photo ? 'Remove photo' : 'Add photo'}</button></div>
+      </section>
+      <section class="glass pstats" aria-label="Stats">${stat(st.current, 'Streak')}${stat(st.best, 'Best')}${stat(daysTracked(), 'Days tracked')}</section>
+      <section class="glass" aria-label="Appearance"><h2 class="dtitle">Appearance</h2>
+        <div class="seg" role="group" aria-label="Theme">${THEMES.map(([id, name]) => `<button data-theme-pick="${id}" aria-pressed="${id === themeOf()}" class="${id === themeOf() ? 'on' : ''}">${name}</button>`).join('')}</div>
+        <div class="swatches" role="group" aria-label="Accent color">${ACCENTS.map(([id, name]) => `<button class="swatch" data-accent="${id}" aria-pressed="${id === accentOf()}" aria-label="${name}">${id === accentOf() ? '✓' : ''}</button>`).join('')}</div></section>
+      <section class="glass plist" aria-label="Your data"><h2 class="dtitle">Your data</h2>
+        <button id="export-backup"><span>Export backup</span><small>${backedUp}</small></button>
+        <button id="import-backup"><span>Import backup</span></button>
+        <button id="delete-all" class="danger"><span>Delete everything</span></button></section>
+      <p class="pfoot">Your data is saved only on this device.</p>`;
+
+    $('#photo').onclick = choosePhoto;
+    $('#photo-action').onclick = () => { if (profile.photo) commit(withProfile({ photo: '' })); else choosePhoto(); };
+    const name = $('#profile-name');
+    name.onkeydown = (event) => { if (event.key === 'Enter') name.blur(); };
+    // Saves without redrawing, so tapping another button straight after typing still works.
+    name.onchange = () => {
+      if (notice && notice.undo) { notice = null; renderNotice(); }
+      state = withProfile({ name: name.value.trim() });
+      state.savedAt = new Date().toISOString();
+      save();
+      $('#photo').innerHTML = avatarHtml();
+    };
+    document.querySelectorAll('[data-theme-pick]').forEach((b) => b.onclick = () => { commit(withProfile({ theme: b.dataset.themePick })); $(`[data-theme-pick="${b.dataset.themePick}"]`).focus(); });
+    document.querySelectorAll('.swatch').forEach((b) => b.onclick = () => { commit(withProfile({ accent: b.dataset.accent })); $(`.swatch[data-accent="${b.dataset.accent}"]`).focus(); });
+    $('#export-backup').onclick = exportBackup;
+    $('#import-backup').onclick = importBackup;
+    $('#delete-all').onclick = deleteEverything;
   }
 
   // Keep the bottom scroll padding equal to the floating tab bar's real height.

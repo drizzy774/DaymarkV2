@@ -124,6 +124,8 @@ main{flex:1}
 .screen-head{padding:22px 0 14px}
 h1{font:700 40px/1.05 var(--sans);letter-spacing:-.02em;margin:8px 0 0;color:var(--strong)}
 .titlerow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.titlerow h1{margin:8px 0 0}
+.hello{min-width:0;overflow-wrap:anywhere}.hello small{display:block;margin-bottom:4px;font-size:16px;font-weight:500;letter-spacing:0;color:var(--muted)}.hello span{font-size:32px}
+.titlerow:has(.hello small){flex-wrap:nowrap;align-items:flex-end;margin-top:-21px}.titlerow:has(.hello small) .datechip{flex:none;margin-bottom:6px}
 .datechip{margin-top:10px;padding:6px 12px;border-radius:var(--radius-pill);font-size:13px;color:var(--muted)}
 .chead{display:flex;justify-content:space-between;align-items:center}
 .notice{margin:0 0 14px;padding:12px 14px 6px;border-radius:var(--radius-md);border:1px solid var(--amber-border);background:var(--glass-fill);font-size:14px}.notice[hidden]{display:none}.notice p{margin:0}.notice div{display:flex;justify-content:flex-end;gap:8px}

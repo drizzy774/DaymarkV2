@@ -688,6 +688,15 @@
     } else commit(next);
   }
 
+  function greetingFor(hour) { return hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 17 ? 'Good afternoon' : 'Good evening'; }
+
+  // "Good morning," over the first name, or just the greeting when no name is set.
+  function greetingHtml() {
+    const hello = greetingFor(new Date().getHours());
+    const first = String((state.profile || {}).name || '').trim().split(/\s+/)[0];
+    return first ? `<small>${hello},</small> ${escapeHtml(first)}` : `<span>${hello}</span>`;
+  }
+
   function renderPersonal() {
     const key = 'personal';
     const list = state.lists[key];
@@ -789,7 +798,7 @@
 
     $('#screen').innerHTML = `
       <div class="screen-head">
-        <div class="titlerow"><h1>Personal</h1><span class="datechip">${dateChip}</span></div>
+        <div class="titlerow">${isToday ? `<h1 class="hello" id="greeting">${greetingHtml()}</h1>` : '<h1>Personal</h1>'}<span class="datechip">${dateChip}</span></div>
       </div>
       <div class="weekstrip"><button class="arrow" id="prev-week" aria-label="Previous week">‹</button>${strip}<button class="arrow" id="next-week" aria-label="Next week" ${localDateKey(nextStart) > todayKey ? 'disabled' : ''}>›</button></div>
       ${hasHabits ? `<section class="focus" aria-label="Progress">
@@ -1262,6 +1271,8 @@
   // If the app stays open past midnight, move "today" forward.
   let knownToday = selectedDate;
   function checkDay() {
+    const greeting = $('#greeting');
+    if (greeting && greeting.innerHTML !== greetingHtml()) greeting.innerHTML = greetingHtml(); // morning turns to afternoon while the app is open
     const today = localDateKey(new Date());
     if (today === knownToday) return;
     if (selectedDate === knownToday) selectedDate = today;

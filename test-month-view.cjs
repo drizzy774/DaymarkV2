@@ -22,8 +22,6 @@ for (let daysAgo = 2; daysAgo < 8; daysAgo += 1) {
   const key = dateKey(date);
   state.lists.personal.completions[key] = (state.lists.personal.completions[key] || []).filter((id) => id !== 'm1');
 }
-state.lists.workout.items.push({ id: 'w1', label: 'Test workout', created: todayKey });
-state.lists.workout.completions[todayKey] = ['w1'];
 if (futureDate.getDate() > now.getDate()) {
   const key = `${futureDate.getFullYear()}-${String(futureDate.getMonth() + 1).padStart(2, '0')}-${String(futureDate.getDate()).padStart(2, '0')}`;
   state.substance.doses[key] = { caffeine: [9999], weed: [9999] };
@@ -45,7 +43,10 @@ assert.match(html, /<text class="ax"[^>]*>1<\/text>/, 'month chart begins with d
 assert.match(html, /<text class="ax"[^>]*>5<\/text>/, 'month chart labels day 5');
 assert.match(html, /<text class="ax"[^>]*>10<\/text>/, 'month chart labels day 10');
 assert.match(html, new RegExp(`<text class="ax"[^>]*>${monthLast}<\\/text>`), 'month chart labels its actual final day');
-assert.doesNotMatch(html, /9999/, 'future-day substance values are excluded');
+const caffeineTotal = Number(/Total: ([\d.,]+)/.exec(html)[1].replace(/\D/g, ''));
+assert.ok(caffeineTotal < 9999, 'future-day values are left out of totals');
+const axisTop = Math.max(...[...html.matchAll(/text-anchor="end">(\d+)<\/text>/g)].map((m) => Number(m[1])));
+assert.ok(axisTop < 5000, 'future-day values are left out of the bars');
 assert.match(html, /class="tline"/, 'reference/target lines remain visible');
 assert.match(html, /400 mg Target/, 'caffeine target remains visible');
 assert.match(html, /Target ≤ 2/, 'drinks target remains visible');
@@ -54,10 +55,10 @@ assert.doesNotMatch(html, /class="vl/, 'substance charts do not render floating 
 assert.match(html, /This Month/, 'Consistency Score receives the selected month range');
 assert.equal((html.match(/class="habit-streak-slot"/g) || []).length, 3, 'three streak slots render above the heatmap');
 assert.match(html, /2d streak/, 'a selected habit shows its consecutive completion streak');
-assert.match(html, /workout:w1/, 'picker can select a Workout habit');
-streakPickers[1].value = 'workout:w1';
+assert.match(html, /personal:e1/, 'picker can select any habit');
+streakPickers[1].value = 'personal:e1';
 streakPickers[1].onchange();
-assert.equal(savedPrefs.habitSlots[1], 'workout:w1', 'selected habit IDs are persisted through data preferences');
+assert.equal(savedPrefs.habitSlots[1], 'personal:e1', 'selected habit IDs are persisted through data preferences');
 assert.match(html, /class="chart-grid"/, 'substance cards are grouped in a responsive chart grid');
 assert.match(html, /<svg viewBox="0 0 170 160"/, 'charts use a compact SVG viewBox for mobile readability');
 const cardOrder = ['aria-label="Consistency Score"', 'aria-label="Caffeine Intake', 'aria-label="Drinks (Alcohol)"', 'aria-label="Nicotine"', 'aria-label="Weed"'].map((label) => html.indexOf(label));
